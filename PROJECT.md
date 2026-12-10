@@ -55,7 +55,7 @@ Example: if a user often reports cravings after meals, the app suggests planning
 
 Progress from a small working web prototype to a full-stack application:
 
-- **Initial interface:** HTML, CSS, JavaScript.
+- **Web interface:** React + Vite, TypeScript.
 - **Backend:** Node.js + Express.
 - **Database:** relational, e.g. PostgreSQL.
 - **Mobile:** possibly React Native, reusing JavaScript knowledge and the existing API.
