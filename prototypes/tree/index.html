@@ -1,0 +1,1292 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tree prototype · Break the Loop</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #F4EEE3; color: #33291F; font-family: Raleway, system-ui, sans-serif; }
+  #view { position: fixed; inset: 0; }
+  #stats { position: fixed; top: 16px; left: 16px; margin: 0; padding: 8px 12px; font: 13px/1.6 ui-monospace, Menlo, monospace; white-space: pre; background: rgba(244, 238, 227, 0.88); border-radius: 3px; }
+  /* Bubbles: round, with a thin edge a little more solid than the fill and one small reflection.
+     No background blur behind them: it is costly on old devices. */
+  #layers { position: fixed; top: 16px; right: 16px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; font-size: 14px; }
+  #layers label { position: relative; display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 9px 0 16px; border-radius: 999px; background: rgba(251, 248, 241, 0.75); border: 1px solid rgba(51, 41, 31, 0.22); cursor: pointer; }
+  #layers input { appearance: none; width: 18px; height: 18px; margin: 0; border-radius: 50%; border: 1.5px solid #57774A; cursor: pointer; }
+  #layers input:checked { background: #57774A; box-shadow: inset 0 0 0 3px #FBF8F1; }
+  #controls { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; width: max-content; max-width: calc(100% - 32px); }
+  button { position: relative; min-height: 44px; padding: 0 24px; font: 500 15px Raleway, system-ui, sans-serif; border-radius: 999px; cursor: pointer; }
+  button::after, #layers label::after { content: ''; position: absolute; top: 6px; left: 13px; width: 12px; height: 4px; border-radius: 50%; background: rgba(255, 255, 255, 0.55); transform: rotate(-14deg); pointer-events: none; }
+  #layers label::after { top: 5px; left: 10px; width: 10px; }
+  #log { background: #57774A; color: #FBF8F1; border: 1px solid rgba(251, 248, 241, 0.35); }
+  .secondary { background: rgba(251, 248, 241, 0.75); color: #33291F; border: 1px solid rgba(51, 41, 31, 0.45); }
+  :focus-visible { outline: 2px solid #33291F; outline-offset: 3px; }
+  #fallback { position: fixed; inset: 0; display: none; place-items: center; margin: 0; padding: 24px; text-align: center; font-size: 17px; }
+</style>
+</head>
+<body>
+<div id="view"></div>
+<p id="stats" aria-hidden="true">Starting…</p>
+<div id="layers" role="group" aria-label="Scene options">
+  <label>River <input type="checkbox" id="show-river" checked></label>
+  <label>Grass <input type="checkbox" id="show-grass" checked></label>
+  <label>Animals <input type="checkbox" id="show-animals" checked></label>
+  <label>Sunlight <input type="checkbox" id="sunlight" checked></label>
+  <label>Branches past the lens <input type="checkbox" id="poke-out" checked></label>
+  <label>Lens effects <input type="checkbox" id="lens-effects" checked></label>
+  <label>Blurred outside <input type="checkbox" id="blur-outside" checked></label>
+</div>
+<div id="controls">
+  <button id="log" type="button">Log cigarette</button>
+  <button id="reset" class="secondary" type="button">Reset</button>
+  <button id="new-tree" class="secondary" type="button">New tree</button>
+</div>
+<p id="fallback"></p>
+
+<script type="module">
+const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+
+const FRAME_MS = 1000 / 30;          // render cap: 30 fps
+const MAX_PIXEL_RATIO = 1.5;
+
+const ORBIT_SECONDS = 240;           // one full turn of the camera
+const CAMERA_ELEVATION = 0.49;       // radians above the horizon, about 28°: looking down through the crown
+const CAMERA_DISTANCE = 14.5;        // from the middle of the tree
+
+// The lens: a bubble in the middle of the page that magnifies the tree.
+const LENS_SIZE = 0.85;              // its width, as a share of the screen's shorter side
+const LENS_FOV = 31;                 // degrees the lens camera sees across the lens
+const LENS_ZOOM = 2.1;               // how much bigger things look inside the lens than outside it
+const LENS_BULGE = 0.15;             // the middle of the lens magnifies this much more than its rim
+const POKE_REACH = [1.5, 1.08];      // how far past the rim branches are drawn, sideways and up: 1 is the rim
+const OUTSIDE_SCALE = 1 / 8;         // the view outside the lens is drawn this small, then spread out: a cheap blur
+
+const LEAF_COUNT = 4400;
+const DROOP_ANGLE = 0.35;            // radians, about 20°
+const DROOP_SECONDS = 1.2;
+const TURN_DELAY_MAX = 4;            // after a cigarette, a leaf waits 0–4 s…
+const TURN_SECONDS = 2.5;            // …then turns gold and brown over this long, and falls
+
+const GROUND_RADIUS = 14;
+const RIVER_WIDTH = 0.9;
+const RIVER_MAX_OFFSET = 7.3;        // from the trunk; further out, the lens would never show it
+const GRASS_TUFTS = 1500;
+const SHADOW_AREA = 17;              // width of the square around the trunk that the tree's shadow is painted on
+const SHADOW_PIXELS = 512;
+const SHADOW_SECONDS = 0.12;         // while leaves fall, the shadow is repainted this often
+const RAY_STRENGTH = 0.7;            // how solid the sun rays look, 0 to 1
+const SUN = [-4, 8, 3];              // the direction the light comes from
+const RABBIT_GAP = [25, 50];         // seconds between rabbits
+
+const PALETTE = {
+  page: '#F4EEE3', ground: '#BFBF9C', soil: '#A38C74',
+  bark: '#6B5442', weakBark: '#3D342D', goldLeaf: '#C2A042', dryLeaf: '#A88F58',
+  water: '#88A3A0', ripple: '#D3DDD3', rabbit: '#8F7A66', tail: '#EFE8DA', lensEdge: '#FBF8F1', sun: '#FFEEC4'
+};
+
+const TAU = Math.PI * 2;
+
+let THREE;
+let renderer, scene, camera, wideCamera, UP, TARGET;
+let lensTarget, outsideTarget, softTarget, rayTarget, lensUniforms, screenCamera;
+let lensPass, softPass, rayPass;
+let outsideOn = true;
+let pokeOut = true;
+let shadow, shadowStale = false, shadowAt = 0;
+let BARK, WEAK_BARK, GOLD_LEAF, DRY_LEAF;
+let treeRoot, tree, leafMesh, treeSeed;
+let ground, riverLayer, grassLayer, rabbit, river, riverPath;
+let branches = [];                   // every branch, parents before children
+let candidates = [];                 // branches that can be weakened, in a fixed order
+const leaves = [];                   // { branch, local, color, state: 'attached' | 'falling' | 'landed', fall, turnAt }
+const falling = [];                  // indexes of leaves in the air
+const turning = [];                  // indexes of leaves on the tree that are changing colour before they fall
+const droops = [];                   // branches currently drooping
+const sunlight = { value: 1 };       // 1: patches of sun drift over the scene, 0: even light
+const motion = { value: 0 };         // seconds of wind and water; frozen when reduced motion is on
+let clock = 0;                       // seconds the scene has been running
+let orbitAngle = 0;
+let reduceMotion = false;
+let animalsOn = true;
+let running = false;                 // is the frame loop active
+let lastRender = 0;
+let statFrames = 0, statWork = 0, statSince = performance.now();
+
+// Scratch objects, reused every frame to avoid allocations.
+let tmpMatrix, tmpPos, tmpQuat, tmpEuler, tmpColor, tmpPoint, raycaster, groundPlane;
+
+// ---------- Startup and fallback ----------
+
+function showFallback(message) {
+  const box = document.getElementById('fallback');
+  box.textContent = message;
+  box.style.display = 'grid';
+  for (const id of ['controls', 'stats', 'layers']) document.getElementById(id).style.display = 'none';
+}
+
+function hasWebGL2() {
+  try { return !!document.createElement('canvas').getContext('webgl2'); } catch { return false; }
+}
+
+if (!hasWebGL2()) {
+  showFallback('This preview needs WebGL 2, which this browser or device does not support.');
+} else {
+  try {
+    THREE = await import(THREE_URL);
+  } catch {
+    showFallback('Could not load the 3D library. Check the internet connection and reload.');
+  }
+  if (THREE) start();
+}
+
+function start() {
+  const view = document.getElementById('view');
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: false, premultipliedAlpha: false });   // edges are smoothed in the lens image instead
+  } catch {
+    showFallback('This preview needs WebGL 2, which this browser or device does not support.');
+    return;
+  }
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
+  view.appendChild(renderer.domElement);
+
+  tmpMatrix = new THREE.Matrix4();
+  tmpPos = new THREE.Vector3();
+  tmpQuat = new THREE.Quaternion();
+  tmpEuler = new THREE.Euler();
+  tmpColor = new THREE.Color();
+  tmpPoint = new THREE.Vector2();
+  raycaster = new THREE.Raycaster();
+  groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  UP = new THREE.Vector3(0, 1, 0);
+  TARGET = new THREE.Vector3(0, 2.2, 0);   // moved to the middle of each tree in plantTree
+  BARK = new THREE.Color(PALETTE.bark);
+  WEAK_BARK = new THREE.Color(PALETTE.weakBark);
+  GOLD_LEAF = new THREE.Color(PALETTE.goldLeaf);
+  DRY_LEAF = new THREE.Color(PALETTE.dryLeaf);
+
+  scene = new THREE.Scene();
+  renderer.setClearColor(PALETTE.page, 0);   // see-through on purpose: see isScenery
+  scene.fog = new THREE.Fog(PALETTE.page, 15, 36);   // far ground fades into the page, so the tree stands out
+  camera = new THREE.PerspectiveCamera(LENS_FOV, 1, 0.1, 200);        // what the lens shows
+  wideCamera = new THREE.PerspectiveCamera(LENS_FOV, 1, 0.1, 200);    // what is around it; see layout()
+
+  // Soft light, so surfaces show close to their palette colours.
+  scene.add(new THREE.HemisphereLight('#FFF9EE', '#A8987C', 2.1));
+  const sun = new THREE.DirectionalLight('#FFF1DC', 1.75);
+  sun.position.set(...SUN);
+  scene.add(sun);
+
+  buildLandscape();
+  buildLens();
+
+  const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  reduceMotion = motionQuery.matches;
+  motionQuery.addEventListener('change', (e) => { reduceMotion = e.matches; stopRabbit(2); wake(); });
+  document.addEventListener('visibilitychange', wake);
+  window.addEventListener('resize', onResize);
+  document.getElementById('log').addEventListener('click', logCigarette);
+  document.getElementById('reset').addEventListener('click', resetTree);
+  document.getElementById('new-tree').addEventListener('click', () => plantTree(randomSeed()));
+  bindLayer('show-river', (on) => { riverLayer.visible = on; });
+  bindLayer('show-grass', (on) => { grassLayer.visible = on; });
+  bindLayer('show-animals', (on) => { animalsOn = on; stopRabbit(2); });
+  bindLayer('sunlight', (on) => { sunlight.value = on ? 1 : 0; });
+  bindLayer('poke-out', (on) => { pokeOut = on; layout(); });
+  bindLayer('lens-effects', (on) => { lensUniforms.uEffects.value = on ? 1 : 0; });
+  bindLayer('blur-outside', (on) => { outsideOn = on; lensUniforms.uBlur.value = on ? 1 : 0; });
+
+  layout();
+  plantTree(seedFromUrl() ?? randomSeed());
+}
+
+function bindLayer(id, apply) {
+  const box = document.getElementById(id);
+  apply(box.checked);   // the browser may restore a box unticked on reload
+  box.addEventListener('change', () => { apply(box.checked); wake(); });
+}
+
+// ---------- Camera ----------
+// Two cameras in the same spot, looking the same way: one for the lens, and a wider one for
+// what is around it.
+
+function placeCamera() {
+  const flat = CAMERA_DISTANCE * Math.cos(CAMERA_ELEVATION);
+  camera.position.set(TARGET.x + Math.cos(orbitAngle) * flat, TARGET.y + CAMERA_DISTANCE * Math.sin(CAMERA_ELEVATION), TARGET.z + Math.sin(orbitAngle) * flat);
+  camera.lookAt(TARGET);
+  wideCamera.position.copy(camera.position);
+  wideCamera.quaternion.copy(camera.quaternion);
+  const toSun = tmpPos.set(...SUN).applyQuaternion(tmpQuat.copy(camera.quaternion).invert());   // as seen on the screen
+  rayPass.uniforms.uToSun.value.set(toSun.x, toSun.y).normalize();
+}
+
+// Sizes everything to the screen. The lens image is shown as a circle; what it holds beyond the
+// circle is only used for the branches that poke out.
+function layout() {
+  const view = document.getElementById('view');
+  const width = view.clientWidth, height = view.clientHeight;
+  const lensSide = LENS_SIZE * Math.min(width, height);
+  const pixels = renderer.getPixelRatio();
+  renderer.setSize(width, height);
+  const reach = lensUniforms.uReach.value;
+  if (pokeOut) reach.set(Math.min(POKE_REACH[0], Math.max(1, width / lensSide)), POKE_REACH[1]);
+  else reach.set(1, 1);
+  lensTarget.setSize(Math.round(lensSide * reach.x * pixels), Math.round(lensSide * reach.y * pixels));
+  outsideTarget.setSize(Math.max(1, Math.round(width * OUTSIDE_SCALE)), Math.max(1, Math.round(height * OUTSIDE_SCALE)));
+
+  // The wide camera sees LENS_ZOOM times more per pixel than the lens camera.
+  const halfLens = Math.tan(THREE.MathUtils.degToRad(LENS_FOV / 2));
+  for (const target of [softTarget, rayTarget]) target.setSize(Math.ceil(lensSide * reach.x * OUTSIDE_SCALE), Math.ceil(lensSide * reach.y * OUTSIDE_SCALE));
+  camera.fov = 2 * THREE.MathUtils.radToDeg(Math.atan(halfLens * reach.y));
+  camera.aspect = reach.x / reach.y;
+  camera.updateProjectionMatrix();
+  wideCamera.fov = 2 * THREE.MathUtils.radToDeg(Math.atan(LENS_ZOOM * halfLens * height / lensSide));
+  wideCamera.aspect = width / height;
+  wideCamera.updateProjectionMatrix();
+
+  renderer.getDrawingBufferSize(lensUniforms.uSize.value);
+  lensUniforms.uRadius.value = lensSide / 2 * pixels;
+  lensUniforms.uPixel.value = pixels;
+  lensUniforms.uTexel.value.set(1 / outsideTarget.width, 1 / outsideTarget.height);
+  lensUniforms.uSoftTexel.value.set(1 / softTarget.width, 1 / softTarget.height);
+}
+
+function onResize() {
+  layout();
+  wake();
+}
+
+// ---------- Lens ----------
+// Each frame: the wide view goes into a small image, without the tree (the lens covers where it
+// would be); the lens view goes into a full-size one; two tiny images are made from that, one with
+// the tree out of focus and one with the sun rays; then one pass draws everything to the screen.
+
+// A shader drawn over a whole image.
+function screenPass(uniforms, fragmentShader) {
+  const material = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = vec4(position.xy, 0.0, 1.0);
+      }`,
+    fragmentShader,
+    depthTest: false,
+    depthWrite: false,
+    blending: THREE.NoBlending
+  });
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+  quad.frustumCulled = false;
+  const scene = new THREE.Scene();
+  scene.add(quad);
+  return { scene, uniforms };
+}
+
+// The tree alone, shrunk: 16 points averaged for each pixel. Its alpha says how much tree is there.
+function buildSoftPass() {
+  return screenPass({ uLens: { value: lensTarget.texture }, uTexel: lensUniforms.uSoftTexel }, `
+    uniform sampler2D uLens;
+    uniform vec2 uTexel;
+    varying vec2 vUv;
+    void main() {
+      vec4 sum = vec4(0.0);
+      for (int i = 0; i < 16; i++) {
+        vec2 at = (vec2(mod(float(i), 4.0), floor(float(i) / 4.0)) - 1.5) / 4.0;
+        vec4 c = texture2D(uLens, vUv + at * uTexel);
+        sum += vec4(c.rgb * c.a, c.a);
+      }
+      gl_FragColor = sum / 16.0;
+    }`);
+}
+
+// Sun rays: beams slanting the way the sun shines, blocked wherever the tree is in their way.
+// Worked out in the tiny image, so the cost is about the same on any screen.
+function buildRayPass() {
+  return screenPass({ uSoft: { value: softTarget.texture }, uReach: lensUniforms.uReach, uToSun: { value: new THREE.Vector2(0, 1) }, uTime: motion }, `
+    uniform sampler2D uSoft;
+    uniform vec2 uReach;
+    uniform vec2 uToSun;
+    uniform float uTime;
+    varying vec2 vUv;
+    void main() {
+      vec2 p = (vUv * 2.0 - 1.0) * uReach;   // lens space: the rim is at length 1
+      float blocked = 0.0;
+      for (int i = 1; i <= 12; i++) {        // walk toward the sun
+        vec2 q = p + uToSun * float(i) * 0.1;
+        blocked += texture2D(uSoft, 0.5 + 0.5 * q / uReach).a * (1.0 - float(i) / 16.0);
+      }
+      float along = dot(p, uToSun);
+      float across = dot(p, vec2(-uToSun.y, uToSun.x)) * 2.4 / (2.4 - along);   // beams widen on the way down
+      float beams = 0.5 * sin(across * 8.0 + uTime * 0.11) + 0.3 * sin(across * 17.0 - uTime * 0.16 + 1.0) + 0.2 * sin(across * 29.0 + uTime * 0.23);
+      beams = smoothstep(-0.05, 0.6, beams);
+      gl_FragColor = vec4(vec3(beams * exp(-0.2 * blocked) * smoothstep(-1.3, -0.2, along)), 1.0);
+    }`);
+}
+
+function buildLens() {
+  // Stored the way the screen stores colour, so dark greens don't band; samples: smooth edges.
+  lensTarget = new THREE.WebGLRenderTarget(1, 1, { colorSpace: THREE.SRGBColorSpace, samples: 4 });
+  outsideTarget = new THREE.WebGLRenderTarget(1, 1, { colorSpace: THREE.SRGBColorSpace, samples: 4 });
+
+  softTarget = new THREE.WebGLRenderTarget(1, 1, { colorSpace: THREE.SRGBColorSpace, depthBuffer: false });
+  rayTarget = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
+
+  lensUniforms = {
+    uLens: { value: lensTarget.texture },
+    uOutside: { value: outsideTarget.texture },
+    uSoft: { value: softTarget.texture },
+    uRays: { value: rayTarget.texture },
+    uSoftTexel: { value: new THREE.Vector2() },
+    uSun: sunlight,
+    uSunColor: { value: new THREE.Color(PALETTE.sun) },
+    uSize: { value: new THREE.Vector2() },
+    uReach: { value: new THREE.Vector2(1, 1) },
+    uRadius: { value: 1 },
+    uPixel: { value: 1 },
+    uTexel: { value: new THREE.Vector2() },
+    uEffects: { value: 1 },
+    uBlur: { value: 1 },
+    uBulge: { value: LENS_BULGE },
+    uPage: { value: new THREE.Color(PALETTE.page) },
+    uEdge: { value: new THREE.Color(PALETTE.lensEdge) }
+  };
+  lensPass = screenPass(lensUniforms, `
+      uniform sampler2D uLens;
+      uniform sampler2D uOutside;
+      uniform sampler2D uSoft;
+      uniform sampler2D uRays;
+      uniform vec2 uSoftTexel;  // one pixel of the two tiny images
+      uniform float uSun;
+      uniform vec3 uSunColor;
+      uniform vec2 uSize;       // the canvas, in device pixels
+      uniform vec2 uReach;      // how far the lens image goes past the rim
+      uniform float uRadius;    // the lens radius, in device pixels
+      uniform float uPixel;     // device pixels per CSS pixel
+      uniform vec2 uTexel;      // one pixel of the small outside image
+      uniform float uEffects;
+      uniform float uBlur;
+      uniform float uBulge;
+      uniform vec3 uPage;
+      uniform vec3 uEdge;
+      varying vec2 vUv;
+
+      vec3 lensAt(vec2 q) { return texture2D(uLens, 0.5 + 0.5 * q / uReach).rgb; }
+
+      // A ray brightens what it crosses, up to the colour of the sun, so the leaves in it keep their detail.
+      vec3 addRays(vec3 color, vec2 q) {
+        vec3 lit = min(color * vec3(2.3, 2.1, 1.5) + 0.07 * uSunColor, uSunColor);
+        return mix(color, lit, ${RAY_STRENGTH} * uSun * texture2D(uRays, 0.5 + 0.5 * q / uReach).r);
+      }
+
+      // Light reflected on the glass: a soft arc at the upper left, a small spot beside it, a faint arc opposite.
+      float reflections(vec2 p, float r) {
+        vec2 dir = p / max(r, 0.001);
+        float arc = smoothstep(0.8, 0.84, r) * (1.0 - smoothstep(0.9, 0.94, r)) * smoothstep(0.8, 0.97, dot(dir, vec2(-0.7071, 0.7071)));
+        float spot = 1.0 - smoothstep(0.02, 0.04, length(p - vec2(-0.47, 0.57)));
+        float back = smoothstep(0.88, 0.91, r) * (1.0 - smoothstep(0.95, 0.975, r)) * smoothstep(0.85, 0.98, dot(dir, vec2(0.7071, -0.7071)));
+        return 0.3 * arc + 0.55 * spot + 0.12 * back;
+      }
+
+      void main() {
+        vec2 p = (vUv - 0.5) * uSize / uRadius;   // lens space: the rim is at length 1, y up
+        float r = length(p);
+        float px = 1.0 / uRadius;                  // one device pixel in lens space
+
+        // Outside: the small wide view, averaged over nearby points so it reads as out of focus,
+        // and paler, so the page's own content stands out over it.
+        vec3 color = uPage;
+        if (uBlur > 0.5) {
+          vec2 d = uTexel * 0.8;
+          color = (2.0 * texture2D(uOutside, vUv).rgb
+            + texture2D(uOutside, vUv + d).rgb + texture2D(uOutside, vUv - d).rgb
+            + texture2D(uOutside, vUv + vec2(d.x, -d.y)).rgb + texture2D(uOutside, vUv + vec2(-d.x, d.y)).rgb) / 6.0;
+          color = mix(color, uPage, 0.3);
+        }
+
+        // Branches past the rim, as out of focus and pale as the rest of the outside.
+        if (uReach.x > 1.0 && r > 1.0 - px && abs(p.x) < uReach.x && abs(p.y) < uReach.y) {
+          vec2 at = 0.5 + 0.5 * p / uReach, d = uSoftTexel * 0.8;
+          vec4 tree = (2.0 * texture2D(uSoft, at) + texture2D(uSoft, at + d) + texture2D(uSoft, at - d)
+            + texture2D(uSoft, at + vec2(d.x, -d.y)) + texture2D(uSoft, at + vec2(-d.x, d.y))) / 6.0;
+          color = color * (1.0 - tree.a) + mix(tree.rgb, uPage * tree.a, 0.3);
+        }
+
+        if (r < 1.0 + 2.0 * px) {
+          vec3 inside;
+          vec2 q = p;
+          if (uEffects > 0.5) {
+            q = p * (1.0 - uBulge * (1.0 - r * r));   // the middle is magnified more than the rim
+            float fringe = 0.012 * r * r * r;               // colours part slightly, only near the rim
+            inside = vec3(lensAt(q * (1.0 - fringe)).r, lensAt(q * (1.0 - 0.5 * fringe)).g, lensAt(q).b);
+            inside = addRays(inside, q);
+            inside = mix(inside, uEdge, 0.15 * smoothstep(0.85, 1.0, r));   // glass catches more light toward its edge
+            inside = mix(inside, vec3(1.0), reflections(p, r));
+          } else {
+            inside = addRays(lensAt(p), p);
+          }
+          color = mix(inside, color, smoothstep(1.0 - px, 1.0 + px, r));
+          // The edge: very thin, and less see-through than the glass.
+          float width = 1.5 * uPixel * px;
+          float edge = 1.0 - smoothstep(0.5 * width, 0.5 * width + px, abs(r - 1.0 + 0.5 * width));
+          color = mix(color, uEdge, 0.75 * edge);
+        }
+        gl_FragColor = vec4(color, 1.0);
+        #include <colorspace_fragment>
+      }`);
+  softPass = buildSoftPass();
+  rayPass = buildRayPass();
+  screenCamera = new THREE.Camera();   // unused by the shader, which draws straight to the screen
+}
+
+// Everything except the tree is drawn with an alpha of 0. It looks the same inside the lens, and it
+// tells the lens shader which pixels are tree, so only those show past the rim and block the rays.
+function isScenery(material) {
+  return Object.assign(material, { transparent: true, opacity: 0, blending: THREE.NoBlending, forceSinglePass: true });
+}
+
+function render() {
+  if (outsideOn) {
+    treeRoot.visible = false;
+    renderer.setRenderTarget(outsideTarget);
+    renderer.render(scene, wideCamera);
+    treeRoot.visible = true;
+  }
+  renderer.setRenderTarget(lensTarget);
+  renderer.render(scene, camera);
+  if (pokeOut || sunlight.value) {   // the rays need the tree's outline too
+    renderer.setRenderTarget(softTarget);
+    renderer.render(softPass.scene, screenCamera);
+  }
+  if (sunlight.value) {
+    renderer.setRenderTarget(rayTarget);
+    renderer.render(rayPass.scene, screenCamera);
+  }
+  renderer.setRenderTarget(null);
+  renderer.render(lensPass.scene, screenCamera);
+}
+
+// ---------- Random numbers ----------
+
+function seededRandom(seed) {
+  return () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+}
+
+function randomSeed() {
+  return 1 + Math.floor(Math.random() * 2147483645);
+}
+
+// ?seed=1234 in the address brings back a particular tree.
+function seedFromUrl() {
+  const seed = Number(new URLSearchParams(location.search).get('seed'));
+  return Number.isInteger(seed) && seed > 0 && seed < 2147483647 ? seed : null;
+}
+
+function between(rand, min, max) {
+  return min + rand() * (max - min);
+}
+
+function shuffle(list, rand) {
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  return list;
+}
+
+// ---------- Sunlight ----------
+// Soft patches of sun drift over the crown, the grass and the ground, as if thin clouds were passing.
+// A point in the air and the ground its shadow falls on get the same light, so the patches line up.
+
+function sunlightGlsl() {
+  return `
+    uniform float uTime;
+    uniform float uSun;
+    vec3 sunlight(vec3 at) {
+      vec2 g = at.xz - vec2(${(SUN[0] / SUN[1]).toFixed(3)}, ${(SUN[2] / SUN[1]).toFixed(3)}) * at.y;
+      float wave = sin(g.x * 0.62 + uTime * 0.3 + 1.4 * sin(g.y * 0.45 - uTime * 0.17)) * 0.6
+        + sin(g.y * 0.8 - g.x * 0.35 + uTime * 0.21) * 0.4;
+      return mix(vec3(1.0), mix(vec3(0.85, 0.88, 0.92), vec3(1.24, 1.19, 1.04), smoothstep(-0.6, 0.7, wave)), uSun);
+    }
+  `;
+}
+
+function useSunlight(shader) {
+  shader.uniforms.uTime = motion;
+  shader.uniforms.uSun = sunlight;
+  shader.vertexShader = sunlightGlsl() + shader.vertexShader;
+}
+
+// ---------- Landscape: ground, river, grass ----------
+
+// The ground is the same for every seed; the river and grass are rebuilt for each one (see plantTree).
+function buildLandscape() {
+  // A round patch of earth floating on the page, like a diorama. The tree's shadow is a small
+  // picture laid over the middle of it (see paintShadow).
+  const top = new THREE.CircleGeometry(GROUND_RADIUS, 80).rotateX(-Math.PI / 2);
+  const { position, uv } = top.attributes;
+  for (let i = 0; i < position.count; i++) uv.setXY(i, 0.5 + position.getX(i) / SHADOW_AREA, 0.5 - position.getZ(i) / SHADOW_AREA);
+  shadow = document.createElement('canvas').getContext('2d');
+  shadow.canvas.width = shadow.canvas.height = SHADOW_PIXELS;
+  const map = new THREE.CanvasTexture(shadow.canvas);
+  Object.assign(map, { colorSpace: THREE.SRGBColorSpace, generateMipmaps: false, minFilter: THREE.LinearFilter });
+  const earth = isScenery(new THREE.MeshLambertMaterial({ color: PALETTE.ground, map }));
+  earth.onBeforeCompile = (shader) => {
+    useSunlight(shader);
+    shader.vertexShader = shader.vertexShader.replace('void main() {', 'varying vec3 vAt;\nvoid main() {\nvAt = position;');
+    shader.fragmentShader = sunlightGlsl() + 'varying vec3 vAt;\n' + shader.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb *= mix(vec3(1.0), sunlight(vAt), 0.4);   // gentler than on the leaves');
+  };
+  ground = new THREE.Mesh(top, earth);
+  scene.add(ground);
+  const side = new THREE.Mesh(
+    new THREE.CylinderGeometry(GROUND_RADIUS, GROUND_RADIUS * 0.96, 0.7, 80, 1, true),
+    isScenery(new THREE.MeshLambertMaterial({ color: PALETTE.soil }))
+  );
+  side.position.y = -0.35;
+  scene.add(side);
+
+  riverLayer = new THREE.Group();
+  grassLayer = new THREE.Group();
+  scene.add(riverLayer, grassLayer);
+  rabbit = buildRabbit();
+}
+
+// Paints the shadow from where the leaves and branches are now, slanted away from the sun.
+// White leaves the ground as it is.
+function paintShadow() {
+  const scale = SHADOW_PIXELS / SHADOW_AREA;
+  const slantX = -SUN[0] / SUN[1], slantZ = -SUN[2] / SUN[1];
+  const across = (x, y) => (x + slantX * y) * scale + SHADOW_PIXELS / 2;
+  const down = (z, y) => (z + slantZ * y) * scale + SHADOW_PIXELS / 2;
+  shadow.fillStyle = '#FFFFFF';
+  shadow.fillRect(0, 0, SHADOW_PIXELS, SHADOW_PIXELS);
+
+  shadow.lineCap = 'round';
+  shadow.strokeStyle = 'rgba(158, 152, 128, 0.35)';
+  const from = new THREE.Vector3(), to = new THREE.Vector3();
+  for (const b of branches) {
+    if (b.level > 2) continue;
+    from.setFromMatrixPosition(b.pivot.matrixWorld);
+    to.set(0, b.length, 0).applyMatrix4(b.pivot.matrixWorld);
+    shadow.lineWidth = b.radius * 1.5 * scale;
+    shadow.beginPath();
+    shadow.moveTo(across(from.x, from.y), down(from.z, from.y));
+    shadow.lineTo(across(to.x, to.y), down(to.z, to.y));
+    shadow.stroke();
+  }
+
+  shadow.fillStyle = 'rgba(158, 152, 128, 0.13)';
+  const m = leafMesh.instanceMatrix.array;
+  for (let i = 0; i < LEAF_COUNT; i++) {
+    const x = m[i * 16 + 12], y = m[i * 16 + 13], z = m[i * 16 + 14];
+    if (y < 0.05) continue;   // on the ground
+    shadow.beginPath();
+    shadow.arc(across(x, y), down(z, y), 0.14 * scale, 0, TAU);
+    shadow.fill();
+  }
+  ground.material.map.needsUpdate = true;
+}
+
+// The river crosses the patch in a curve: a straight line at some angle and distance from the
+// trunk, with a sine wave along it. The seed picks all four, keeping the river clear of the crown.
+function planRiver(rand) {
+  const bend = between(rand, 0.3, 0.8);
+  const nearest = tree.crownRadius + 0.6 + bend + RIVER_WIDTH / 2;   // crown edge, plus leaves and the bend
+  return {
+    angle: rand() * TAU,
+    offset: between(rand, nearest, Math.max(nearest, RIVER_MAX_OFFSET)),
+    bend,
+    wavelength: between(rand, 0.3, 0.6),
+    phase: rand() * TAU
+  };
+}
+
+function riverPoint(x) {
+  const z = river.offset + Math.sin(x * river.wavelength + river.phase) * river.bend;
+  const c = Math.cos(river.angle), s = Math.sin(river.angle);
+  return new THREE.Vector3(x * c - z * s, 0, x * s + z * c);
+}
+
+function buildRiverPath() {
+  const inside = (x) => riverPoint(x).length() < GROUND_RADIUS;
+  const rim = (x, outside) => {   // find where the river meets the rim
+    for (let k = 0; k < 20; k++) { const mid = (x + outside) / 2; if (inside(mid)) x = mid; else outside = mid; }
+    return x;
+  };
+  const xs = [];
+  for (let x = -GROUND_RADIUS; x <= GROUND_RADIUS; x += 0.2) if (inside(x)) xs.push(x);
+  return [rim(xs[0], xs[0] - 0.2), ...xs, rim(xs.at(-1), xs.at(-1) + 0.2)].map(riverPoint);
+}
+
+function riverDistance(x, z) {
+  let best = Infinity;
+  for (const p of riverPath) best = Math.min(best, Math.hypot(p.x - x, p.z - z));
+  return best;
+}
+
+function buildRiver() {
+  const positions = [], uvs = [], index = [];
+  const tangent = new THREE.Vector3(), across = new THREE.Vector3(), edge = new THREE.Vector3();
+  let travelled = 0;
+  riverPath.forEach((p, i) => {
+    const prev = riverPath[Math.max(i - 1, 0)], next = riverPath[Math.min(i + 1, riverPath.length - 1)];
+    tangent.subVectors(next, prev).normalize();
+    across.set(-tangent.z, 0, tangent.x);
+    if (i > 0) travelled += p.distanceTo(prev);
+    for (const s of [-1, 1]) {
+      edge.copy(p).addScaledVector(across, s * RIVER_WIDTH / 2);
+      if (edge.length() > GROUND_RADIUS - 0.02) edge.setLength(GROUND_RADIUS - 0.02);   // stop at the rim
+      positions.push(edge.x, 0.015, edge.z);
+      uvs.push(travelled, (s + 1) / 2);   // u: distance along the river, v: 0 to 1 across it
+    }
+    if (i > 0) { const a = (i - 1) * 2; index.push(a, a + 1, a + 3, a, a + 3, a + 2); }
+  });
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(index);
+
+  // Flat water with short light streaks drifting downstream, drawn entirely on the graphics card.
+  const material = new THREE.ShaderMaterial({
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uTime: motion, uWater: { value: new THREE.Color(PALETTE.water) }, uRipple: { value: new THREE.Color(PALETTE.ripple) } },
+    fog: true,
+    vertexShader: `
+      #include <fog_pars_vertex>
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: `
+      #include <fog_pars_fragment>
+      uniform float uTime;
+      uniform vec3 uWater;
+      uniform vec3 uRipple;
+      varying vec2 vUv;
+      float hash(float n) { return fract(sin(n) * 43758.5453); }
+      void main() {
+        float lane = floor(vUv.y * 7.0);
+        float along = vUv.x * 1.6 - uTime * (0.22 + 0.1 * hash(lane)) + hash(lane) * 7.0;
+        float cell = floor(along), f = fract(along);
+        float offset = (hash(cell + lane * 3.1) - 0.5) * 0.5;   // streaks don't line up in rows
+        float across = abs(fract(vUv.y * 7.0) - 0.5 - offset * 0.4);
+        float len = 0.15 + 0.3 * hash(cell * 2.3 + lane);
+        float streak = step(0.55, hash(cell * 1.7 + lane * 13.1))
+          * smoothstep(0.0, 0.08, f) * (1.0 - smoothstep(len, len + 0.1, f))
+          * (1.0 - smoothstep(0.05, 0.12, across))
+          * step(0.5, lane) * step(lane, 5.5);   // keep the lanes next to the banks clear
+        gl_FragColor = vec4(mix(uWater, uRipple, streak * 0.45), 0.0);   // 0: see isScenery
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }`,
+    side: THREE.DoubleSide,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2   // sit on the ground without flickering
+  });
+  return new THREE.Mesh(geometry, material);
+}
+
+function buildGrass(rand) {
+  // One blade, 0 to 1 high, that instances scale. Its normals point up, so it is lit like the ground.
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, -0.35, 0.5, 0, 0.35, 0.5, 0, 0, 1, 0], 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
+  geometry.setIndex([0, 1, 3, 0, 3, 2, 2, 3, 4]);
+
+  // Wind runs in the vertex shader, on the graphics card: the tip sways, the base stays put.
+  const material = isScenery(new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }));
+  material.onBeforeCompile = (shader) => {
+    useSunlight(shader);
+    shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `
+      vec4 mvPosition = instanceMatrix * vec4(transformed, 1.0);
+      vColor.rgb *= mix(vec3(1.0), sunlight(mvPosition.xyz), 0.6);
+      float bend = position.y * position.y;
+      float gust = sin(uTime * 1.4 + mvPosition.x * 0.4 + mvPosition.z * 0.25);
+      mvPosition.x += (0.5 + 0.5 * gust) * 0.09 * bend;
+      mvPosition.z += sin(uTime * 2.1 + mvPosition.x * 0.7) * 0.025 * bend;
+      mvPosition = modelViewMatrix * mvPosition;
+      gl_Position = projectionMatrix * mvPosition;`);
+    // Keep the upward normal on both sides of the blade, so the back isn't dark.
+    shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);');
+  };
+
+  const blades = [];
+  const pos = new THREE.Vector3(), quat = new THREE.Quaternion(), euler = new THREE.Euler(), scale = new THREE.Vector3();
+  for (let t = 0; t < GRASS_TUFTS; t++) {
+    let x, z;
+    do {   // a free spot: off the river, away from the trunk and the rim
+      const angle = rand() * TAU, r = Math.sqrt(rand()) * GROUND_RADIUS;
+      x = Math.cos(angle) * r;
+      z = Math.sin(angle) * r;
+    } while (Math.hypot(x, z) < 0.6 || Math.hypot(x, z) > GROUND_RADIUS - 0.3 || riverDistance(x, z) < RIVER_WIDTH / 2 + 0.25);
+    const count = 5 + Math.floor(rand() * 6);
+    for (let b = 0; b < count; b++) {
+      const a = rand() * TAU, d = rand() * 0.18;
+      pos.set(x + Math.cos(a) * d, 0, z + Math.sin(a) * d);
+      quat.setFromEuler(euler.set(between(rand, -0.25, 0.25), rand() * TAU, between(rand, -0.25, 0.25)));
+      scale.set(between(rand, 0.035, 0.055), between(rand, 0.2, 0.4), 1);
+      blades.push({
+        matrix: new THREE.Matrix4().compose(pos, quat, scale),
+        color: new THREE.Color().setHSL(between(rand, 0.22, 0.28), between(rand, 0.26, 0.38), between(rand, 0.36, 0.48), THREE.SRGBColorSpace)
+      });
+    }
+  }
+  const mesh = new THREE.InstancedMesh(geometry, material, blades.length);
+  blades.forEach((b, i) => { mesh.setMatrixAt(i, b.matrix); mesh.setColorAt(i, b.color); });
+  return mesh;
+}
+
+// ---------- Rabbit ----------
+// One rabbit at a time: it comes up out of the ground, hops a few metres with pauses, and goes back down.
+
+const HOP_SECONDS = 0.32, HOP_LENGTH = 0.42, HOP_HEIGHT = 0.13;
+
+function buildRabbit() {
+  const fur = isScenery(new THREE.MeshLambertMaterial({ color: PALETTE.rabbit, flatShading: true }));
+  const white = isScenery(new THREE.MeshLambertMaterial({ color: PALETTE.tail, flatShading: true }));
+  const ball = new THREE.IcosahedronGeometry(1, 1);
+  const part = (material, [sx, sy, sz], [x, y, z], tilt = 0) => {
+    const mesh = new THREE.Mesh(ball, material);
+    mesh.scale.set(sx, sy, sz);
+    mesh.position.set(x, y, z);
+    mesh.rotation.z = tilt;
+    return mesh;
+  };
+  const body = new THREE.Group();   // faces +x
+  body.add(
+    part(fur, [0.2, 0.14, 0.13], [0, 0.14, 0]),
+    part(fur, [0.1, 0.09, 0.085], [0.17, 0.24, 0]),
+    part(fur, [0.028, 0.11, 0.018], [0.14, 0.4, 0.04], 0.35),
+    part(fur, [0.028, 0.11, 0.018], [0.14, 0.4, -0.04], 0.35),
+    part(white, [0.045, 0.045, 0.045], [-0.2, 0.17, 0])
+  );
+  const group = new THREE.Group();
+  group.add(body);
+  group.scale.setScalar(1.4);
+  group.visible = false;
+  scene.add(group);
+  return { group, body, phase: 'away', nextAt: 4, from: new THREE.Vector3(), heading: new THREE.Vector3(), distance: 0, travelled: 0, t: 0, hops: 0, pause: 0 };
+}
+
+function isClearPath(from, heading, distance) {
+  for (let s = 0; s <= distance; s += 0.25) {
+    const x = from.x + heading.x * s, z = from.z + heading.z * s;
+    if (Math.hypot(x, z) > GROUND_RADIUS - 0.6 || Math.hypot(x, z) < 0.9 || riverDistance(x, z) < RIVER_WIDTH / 2 + 0.35) return false;
+  }
+  return true;
+}
+
+// The rabbit starts on ground the lens can see, below the crown in front of the trunk, and hops
+// across the view rather than toward or away from it.
+function startRabbit() {
+  const r = rabbit;
+  const reach = lensUniforms.uReach.value;   // the camera sees this far past the rim
+  const look = camera.getWorldDirection(new THREE.Vector3());
+  const across = Math.atan2(look.x, -look.z);   // the direction to the right of the view, as an angle
+  for (let attempt = 0; attempt < 40; attempt++) {
+    tmpPoint.set(between(Math.random, -0.55, 0.55), between(Math.random, -0.75, -0.35));   // a point in the lower lens
+    if (tmpPoint.length() > 0.8) continue;
+    raycaster.setFromCamera(tmpPoint.divide(reach), camera);
+    if (!raycaster.ray.intersectPlane(groundPlane, r.from)) continue;
+    const heading = across + (Math.random() < 0.5 ? Math.PI : 0) + between(Math.random, -0.5, 0.5);
+    r.heading.set(Math.cos(heading), 0, Math.sin(heading));
+    r.distance = between(Math.random, 2, 3.5);
+    const end = tmpPos.copy(r.from).addScaledVector(r.heading, r.distance).project(camera);
+    if (Math.hypot(end.x * reach.x, end.y * reach.y) < 0.8 && isClearPath(r.from, r.heading, r.distance)) {
+      Object.assign(r, { phase: 'rise', t: 0, travelled: 0, hops: 3 });
+      r.group.rotation.y = -heading;
+      r.group.visible = true;
+      return;
+    }
+  }
+  r.nextAt = clock + 5;   // no clear path found this time
+}
+
+function stopRabbit(delay) {
+  rabbit.phase = 'away';
+  rabbit.group.visible = false;
+  rabbit.nextAt = clock + delay;
+}
+
+function updateRabbit(dt) {
+  const r = rabbit;
+  if (r.phase === 'away') {
+    if (clock >= r.nextAt) startRabbit();
+    return;
+  }
+  r.t += dt;
+  let lift = 0, hop = 0;   // hop: 0 to 1 through the current hop
+  if (r.phase === 'rise' || r.phase === 'sink') {
+    const k = Math.min(1, r.t / 0.6);
+    lift = -0.8 * (r.phase === 'rise' ? 1 - easeOut(k) : k * k);
+    if (k === 1 && r.phase === 'sink') return stopRabbit(between(Math.random, ...RABBIT_GAP));
+    if (k === 1) Object.assign(r, { phase: 'hop', t: 0 });
+  } else if (r.phase === 'hop') {
+    hop = Math.min(1, r.t / HOP_SECONDS);
+    lift = Math.sin(Math.PI * hop) * HOP_HEIGHT;
+    if (hop === 1) {
+      Object.assign(r, { travelled: r.travelled + HOP_LENGTH, t: 0, hops: r.hops - 1 });
+      hop = 0;
+      if (r.travelled + HOP_LENGTH > r.distance) r.phase = 'sink';
+      else if (r.hops === 0) Object.assign(r, { phase: 'sit', pause: between(Math.random, 0.8, 2.5) });
+    }
+  } else if (r.t >= r.pause) {
+    Object.assign(r, { phase: 'hop', t: 0, hops: 2 + Math.floor(Math.random() * 4) });
+  }
+  r.group.position.copy(r.from).addScaledVector(r.heading, r.travelled + HOP_LENGTH * hop);
+  r.group.position.y = lift;
+  r.body.rotation.z = Math.sin(TAU * hop) * 0.18;   // nose up on the way up, down on the way down
+}
+
+// ---------- Tree: a stylised sycamore fig ----------
+
+function plantTree(seed) {
+  treeSeed = seed;
+  try { history.replaceState(null, '', '?seed=' + seed); } catch { /* some file:// setups refuse; the seed still shows in the readout */ }
+  if (treeRoot) {
+    scene.remove(treeRoot);
+    disposeAll(treeRoot);
+  }
+  leaves.length = 0;
+  treeRoot = new THREE.Group();
+  scene.add(treeRoot);
+
+  const rand = seededRandom(seed);
+  const detail = seededRandom(seed);   // for bark and leaf shades only, so they never change a seed's shape
+  tree = buildTree(rand, detail);
+  TARGET.y = tree.crownHeight * 0.5;   // the lens looks at the middle of the tree
+  branches = tree.branches;
+  leafMesh = buildLeaves(rand, detail);
+  treeRoot.add(leafMesh);
+  candidates = shuffle(branches.filter((b) => b.level === 2), rand);
+  for (const b of candidates) {
+    b.leafIds = [];
+    leaves.forEach((leaf, i) => { if (isWithin(leaf.branch, b)) b.leafIds.push(i); });
+  }
+
+  // The river and grass come from the same seed, after the tree, because both keep clear of it.
+  river = planRiver(rand);
+  riverPath = buildRiverPath();
+  refill(riverLayer, buildRiver());
+  refill(grassLayer, buildGrass(rand));
+  stopRabbit(3);   // its path may cross the new river
+  resetTree();
+}
+
+function refill(layer, mesh) {
+  disposeAll(layer);
+  layer.clear();
+  layer.add(mesh);
+}
+
+function disposeAll(object) {
+  object.traverse((o) => {
+    if (!o.isMesh) return;
+    o.geometry.dispose();
+    o.material.dispose();
+    if (o.isInstancedMesh) o.dispose();
+  });
+}
+
+function isWithin(branch, ancestor) {
+  for (let b = branch; b; b = b.parent) if (b === ancestor) return true;
+  return false;
+}
+
+// A direction from an angle around the trunk (azimuth) and an angle away from straight up (lean).
+function direction(azimuth, lean) {
+  return new THREE.Vector3(Math.sin(lean) * Math.cos(azimuth), Math.cos(lean), Math.sin(lean) * Math.sin(azimuth));
+}
+
+// Each branch is a pivot at its base, nested in its parent's pivot, so rotating a branch carries its children.
+// Directions are given in world space and converted into the parent's frame.
+function addBranch(list, parent, { dir, length, radius, attachAt = 0, level }, detail) {
+  const worldQuat = new THREE.Quaternion().setFromUnitVectors(UP, dir);
+  const pivot = new THREE.Group();
+  pivot.position.y = attachAt;
+  pivot.quaternion.copy(parent ? parent.worldQuat.clone().invert().multiply(worldQuat) : worldQuat);
+  (parent ? parent.pivot : treeRoot).add(pivot);
+
+  const geometry = level < 3 ? barkGeometry(radius, length, level, detail)
+    : new THREE.CylinderGeometry(radius * 0.7, radius, length, 5).translate(0, length / 2, 0);   // base at the pivot
+  const material = new THREE.MeshLambertMaterial({ color: BARK, flatShading: true, vertexColors: level < 3 });
+  pivot.add(new THREE.Mesh(geometry, material));
+
+  const base = parent ? parent.base.clone().addScaledVector(parent.dir, attachAt) : new THREE.Vector3();
+  const branch = { pivot, material, length, radius, level, parent, dir: dir.clone(), base, worldQuat, rest: pivot.quaternion.clone(), weak: false, leafIds: [] };
+  list.push(branch);
+  return branch;
+}
+
+// Bark: a tapering stem with a rounded tip, slightly uneven, each face a little lighter or darker.
+// The trunk widens into roots at the bottom.
+function barkGeometry(radius, length, level, detail) {
+  const sides = [11, 8, 5][level], rows = [7, 3, 1][level];
+  const outline = level === 0 ? [new THREE.Vector2(radius, -0.12)] : [];   // sunk a little, so a leaning trunk leaves no gap
+  for (let i = 0; i <= rows; i++) outline.push(new THREE.Vector2(radius * (1 - 0.3 * i / rows), length * i / rows));
+  const tip = radius * 0.7;
+  outline.push(new THREE.Vector2(tip * 0.65, length + tip * 0.45), new THREE.Vector2(0, length + tip * 0.6));
+
+  const geometry = new THREE.LatheGeometry(outline, sides).toNonIndexed();
+  const position = geometry.attributes.position;
+  for (let i = 0; i < position.count && level < 2; i++) {
+    const x = position.getX(i), z = position.getZ(i), y = position.getY(i) / length;
+    const angle = Math.atan2(z, x);
+    let widen = 1 + 0.09 * Math.sin(angle * 3 + y * 5);
+    if (level === 0) widen += Math.min(1, Math.max(0, 1 - y / 0.55)) ** 2.4 * (0.75 + 0.45 * Math.cos(angle * 5));
+    position.setX(i, x * widen);
+    position.setZ(i, z * widen);
+  }
+  const color = new Float32Array(position.count * 3);
+  for (let i = 0; i < position.count; i += 6) {
+    const shade = between(detail, 1.05, 1.5);
+    for (let c = i; c < i + 6 && c < position.count; c++) color.set([shade, shade * 1.06, shade * 1.12], c * 3);   // 6 corners to a face
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(color, 3));
+  return geometry;
+}
+
+// A thick, short trunk that forks low into a few heavy limbs. Their branches aim at points spread over
+// a wide dome, and each one carries its own clump of leaves.
+function buildTree(rand, detail) {
+  const list = [];
+  const trunkHeight = between(rand, 1.4, 1.8);
+  const crownRadius = between(rand, 3.7, 4.3);
+  const crownRise = between(rand, 1.9, 2.3);   // from the middle of the crown to its top
+  const crownMiddle = new THREE.Vector3(0, trunkHeight + between(rand, 1.5, 1.8), 0);
+  const trunk = addBranch(list, null, { dir: direction(rand() * TAU, between(rand, 0, 0.1)), length: trunkHeight, radius: 0.42, level: 0 }, detail);
+
+  const limbCount = rand() < 0.5 ? 4 : 5;
+  const turn = rand() * TAU;
+  for (let i = 0; i < limbCount; i++) {
+    const azimuth = turn + (i / limbCount) * TAU + between(rand, -0.25, 0.25);
+    const lean = between(rand, 0.65, 1.0);
+    const lower = addBranch(list, trunk, { dir: direction(azimuth, lean), length: between(rand, 1.0, 1.3), radius: 0.25, attachAt: trunkHeight * between(rand, 0.85, 1), level: 1 }, detail);
+    const upper = addBranch(list, lower, { dir: direction(azimuth + between(rand, -0.3, 0.3), lean - between(rand, 0, 0.35)), length: between(rand, 0.9, 1.2), radius: 0.175, attachAt: lower.length, level: 1 }, detail);
+
+    const subCount = 6;
+    for (let j = 0; j < subCount; j++) {
+      const from = j < 2 ? lower : upper;
+      const attachAt = from.length * between(rand, 0.6, 1);
+      const start = from.base.clone().addScaledVector(from.dir, attachAt);
+      const aim = azimuth + between(rand, -0.6, 0.6) * TAU / limbCount;
+      const climb = 1.4 * (j + rand() * 0.8) / subCount;   // 0 is the edge of the dome, about 1.5 its top
+      const target = new THREE.Vector3(Math.cos(aim) * Math.cos(climb) * crownRadius, Math.sin(climb) * crownRise, Math.sin(aim) * Math.cos(climb) * crownRadius)
+        .multiplyScalar(0.78).add(crownMiddle).sub(start);
+      const length = THREE.MathUtils.clamp(target.length(), 0.7, 2.6);
+      const sub = addBranch(list, from, { dir: target.normalize(), length, radius: 0.09, attachAt, level: 2 }, detail);
+
+      for (let k = 0; k < 3; k++) {
+        const spread = new THREE.Vector3(between(rand, -1, 1), between(rand, -0.5, 0.8), between(rand, -1, 1));
+        addBranch(list, sub, { dir: spread.add(sub.dir).normalize(), length: between(rand, 0.55, 0.95), radius: 0.035, attachAt: length * between(rand, 0.5, 1), level: 3 });
+      }
+    }
+  }
+  treeRoot.updateMatrixWorld(true);
+  return { branches: list, crownRadius, crownRise, crownMiddle, crownHeight: crownMiddle.y + crownRise };
+}
+
+// ---------- Leaves ----------
+
+// A sprig of three slim leaves, each a little folded, about 0.3 across. The three are one instance.
+function sprigGeometry() {
+  const points = [];
+  for (const [y, turn, size] of [[0.08, 0, 0.21], [0.03, 1.15, 0.19], [0.03, -1.15, 0.19]]) {
+    const at = (u, v, w) => [(u * Math.cos(turn) - v * Math.sin(turn)) * size, y + (u * Math.sin(turn) + v * Math.cos(turn)) * size, w * size];
+    const stem = at(0, 0, 0), tip = at(0, 1.05, -0.05);
+    const left = [at(-0.22, 0.35, 0.08), at(-0.16, 0.72, 0.06)], right = [at(0.22, 0.35, 0.08), at(0.16, 0.72, 0.06)];
+    points.push(...stem, ...tip, ...left[0], ...left[0], ...tip, ...left[1], ...stem, ...right[0], ...tip, ...right[0], ...right[1], ...tip);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+// All leaves are one instanced mesh: one draw call. Each leaf is stored relative to its branch,
+// so its position follows the branch when it droops.
+function buildLeaves(rand, detail) {
+  const geometry = sprigGeometry();
+  geometry.setAttribute('aSway', new THREE.InstancedBufferAttribute(new Float32Array(LEAF_COUNT).fill(1), 1));   // 1 on the tree, 0 once fallen
+
+  // Wind, on the graphics card like the grass: slow gusts roll across the crown and each leaf
+  // flutters on its own beat. The tip moves more than the stem.
+  const material = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, flatShading: true });
+  material.onBeforeCompile = (shader) => {
+    useSunlight(shader);
+    shader.vertexShader = 'attribute float aSway;\nvarying float vOffGround;\n' + shader.vertexShader.replace('#include <project_vertex>', `
+      vec4 mvPosition = instanceMatrix * vec4(transformed, 1.0);
+      vec3 at = instanceMatrix[3].xyz;   // where the leaf grows
+      float gust = 0.5 + 0.5 * sin(uTime * 0.8 + at.x * 0.5 + at.z * 0.3);
+      float flutter = sin(uTime * 3.7 + at.x * 9.0 + at.z * 7.0 + at.y * 5.0);
+      float reach = aSway * (0.35 + position.y / 0.3);
+      vOffGround = step(0.05, at.y);
+      vColor.rgb *= sunlight(at);
+      vColor.rgb *= 1.0 + uSun * aSway * 0.45 * pow(max(flutter, 0.0), 6.0);   // a leaf glints as it turns to the sun
+      mvPosition.xyz += reach * vec3(0.05 * gust + 0.015 * flutter, 0.02 * flutter, 0.02 * gust);
+      mvPosition = modelViewMatrix * mvPosition;
+      gl_Position = projectionMatrix * mvPosition;`);
+    // Leaves lying on the ground count as scenery, so they don't show past the rim (see isScenery).
+    shader.fragmentShader = 'varying float vOffGround;\n' + shader.fragmentShader.replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.a = vOffGround;');
+  };
+
+  const mesh = new THREE.InstancedMesh(geometry, material, LEAF_COUNT);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.frustumCulled = false;   // leaves move after the bounds are computed
+
+  const twigs = branches.filter((b) => b.level === 3);
+  const subs = branches.filter((b) => b.level === 2);
+  const sun = new THREE.Vector3(...SUN).normalize(), outward = new THREE.Vector3(), fromClump = new THREE.Vector3(), front = new THREE.Vector3(0, 0, 1);
+  const pos = new THREE.Vector3(), offset = new THREE.Vector3(), world = new THREE.Vector3(), scale = new THREE.Vector3();
+  const quat = new THREE.Quaternion(), inverse = new THREE.Quaternion(), spin = new THREE.Quaternion();
+  for (const b of subs) {   // each branch's clump of leaves has a middle and its own shade
+    b.tint = between(detail, -1, 1);
+    b.clump = b.base.clone().addScaledVector(b.dir, b.length);
+  }
+
+  for (let i = 0; i < LEAF_COUNT; i++) {
+    const onTwig = rand() < 0.85;
+    const pool = onTwig ? twigs : subs;
+    const branch = pool[Math.floor(rand() * pool.length)];
+    const along = branch.length * between(rand, onTwig ? 0.2 : 0.6, 1.05);
+    offset.set(between(rand, -1, 1), between(rand, -0.75, 0.75), between(rand, -1, 1)).multiplyScalar(0.45);
+    world.copy(branch.base).addScaledVector(branch.dir, along).add(offset);
+    inverse.copy(branch.worldQuat).invert();
+    pos.set(0, along, 0).add(offset.applyQuaternion(inverse));
+
+    // Which way is out: away from the middle of the crown, and away from the middle of the clump.
+    const sub = onTwig ? branch.parent : branch;
+    outward.subVectors(world, tree.crownMiddle).divide(scale.set(tree.crownRadius, tree.crownRise, tree.crownRadius));
+    const depth = Math.min(1, outward.length());   // 0 in the middle of the crown, 1 at its surface
+    fromClump.subVectors(world, sub.clump).clampLength(0, 0.8);
+    outward.multiplyScalar(0.7).addScaledVector(fromClump, 1.1);
+
+    // Muted olive: light where the clump faces the sun, dark underneath and deep inside.
+    const light = THREE.MathUtils.smoothstep(0.38 + 0.42 * outward.dot(sun) + 0.2 * (depth - 0.5) + between(rand, -0.1, 0.1), 0, 1);
+    const tint = sub.tint + between(rand, -0.5, 0.5);
+    const color = new THREE.Color().setHSL(0.295 - 0.055 * light + 0.008 * tint, 0.27 + 0.05 * light + between(rand, -0.03, 0.03), 0.225 + 0.195 * light + 0.018 * tint, THREE.SRGBColorSpace);
+
+    // Leaves face outward and a little up, each turned its own way.
+    outward.normalize();
+    outward.set(outward.x + between(rand, -0.6, 0.6), outward.y + between(rand, 0.1, 1.1), outward.z + between(rand, -0.6, 0.6)).normalize();
+    quat.setFromUnitVectors(front, outward).multiply(spin.setFromAxisAngle(front, rand() * TAU)).premultiply(inverse);
+    scale.setScalar(between(rand, 0.9, 1.4));
+    leaves.push({ branch, local: new THREE.Matrix4().compose(pos, quat, scale), color, state: 'attached', fall: null, turnAt: null });
+  }
+  return mesh;
+}
+
+function placeAttachedLeaf(i) {
+  const leaf = leaves[i];
+  tmpMatrix.multiplyMatrices(leaf.branch.pivot.matrixWorld, leaf.local);
+  leafMesh.setMatrixAt(i, tmpMatrix);
+}
+
+// ---------- Log cigarette and Reset ----------
+
+function logCigarette() {
+  const branch = candidates.find((b) => !b.weak);   // after all are weak, clicks only drop leaves
+  if (branch) {
+    branch.weak = true;
+    droops.push({ branch, to: droopTarget(branch), t: 0, subtree: branches.filter((b) => isWithin(b, branch)) });
+    for (const i of branch.leafIds) if (Math.random() < 0.7) turnLeaf(i);
+  }
+  leaves.forEach((leaf, i) => { if (Math.random() < 0.02) turnLeaf(i); });
+  wake();
+}
+
+function resetTree() {
+  for (const b of branches) {
+    b.pivot.quaternion.copy(b.rest);
+    b.material.color.copy(BARK);
+    b.weak = false;
+  }
+  droops.length = 0;
+  falling.length = 0;
+  turning.length = 0;
+  scene.updateMatrixWorld();
+  leaves.forEach((leaf, i) => {
+    leaf.state = 'attached';
+    leaf.fall = null;
+    leaf.turnAt = null;
+    placeAttachedLeaf(i);
+    leafMesh.setColorAt(i, leaf.color);
+  });
+  leafMesh.geometry.attributes.aSway.array.fill(1);
+  leafMesh.geometry.attributes.aSway.needsUpdate = true;
+  leafMesh.instanceMatrix.needsUpdate = true;
+  leafMesh.instanceColor.needsUpdate = true;
+  shadowStale = true;
+  wake();
+}
+
+// Rotate the branch toward the ground: around the axis perpendicular to both its direction and "down".
+function droopTarget(branch) {
+  const parentRotation = branch.pivot.parent.getWorldQuaternion(new THREE.Quaternion());
+  const down = new THREE.Vector3(0, -1, 0).applyQuaternion(parentRotation.invert());
+  const dir = new THREE.Vector3(0, 1, 0).applyQuaternion(branch.rest);
+  const axis = new THREE.Vector3().crossVectors(dir, down).normalize();
+  return new THREE.Quaternion().setFromAxisAngle(axis, DROOP_ANGLE).multiply(branch.rest);
+}
+
+function turnLeaf(i) {
+  const leaf = leaves[i];
+  if (leaf.state !== 'attached' || leaf.turnAt !== null) return;
+  leaf.turnAt = clock + Math.random() * TURN_DELAY_MAX;
+  turning.push(i);
+}
+
+function dropLeaf(i) {
+  const leaf = leaves[i];
+  tmpMatrix.multiplyMatrices(leaf.branch.pivot.matrixWorld, leaf.local);
+  const start = new THREE.Vector3(), startQuat = new THREE.Quaternion(), scale = new THREE.Vector3();
+  tmpMatrix.decompose(start, startQuat, scale);
+  leafMesh.geometry.attributes.aSway.setX(i, 0);   // falling and fallen leaves move on their own, not with the wind
+  leafMesh.geometry.attributes.aSway.needsUpdate = true;
+  leaf.state = 'falling';
+  leaf.fall = {
+    start, startQuat, scale, age: 0,
+    speed: 1.2 + Math.random() * 0.7,
+    sway: 0.15 + Math.random() * 0.25,
+    swayRate: 1.5 + Math.random() * 1.5,
+    phase: Math.random() * TAU,
+    drift: new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5).multiplyScalar(0.4),
+    spinAxis: new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize(),
+    spin: 2 + Math.random() * 3,
+    ground: 0.01 + Math.random() * 0.02
+  };
+  falling.push(i);
+}
+
+// ---------- Animation ----------
+
+function easeOut(t) {
+  return 1 - Math.pow(1 - t, 3);
+}
+
+function updateDroops(dt) {
+  for (let k = droops.length - 1; k >= 0; k--) {
+    const d = droops[k];
+    d.t = Math.min(1, d.t + dt / DROOP_SECONDS);
+    const eased = easeOut(d.t);
+    d.branch.pivot.quaternion.slerpQuaternions(d.branch.rest, d.to, eased);
+    for (const b of d.subtree) b.material.color.lerpColors(BARK, WEAK_BARK, eased);
+    d.branch.pivot.updateMatrixWorld(true);
+    for (const i of d.branch.leafIds) if (leaves[i].state === 'attached') placeAttachedLeaf(i);
+    leafMesh.instanceMatrix.needsUpdate = true;
+    if (d.t === 1) droops.splice(k, 1);
+  }
+}
+
+function updateFalling(dt) {
+  if (!falling.length) return;
+  for (let k = falling.length - 1; k >= 0; k--) {
+    const i = falling[k];
+    const leaf = leaves[i];
+    const f = leaf.fall;
+    f.age += dt;
+    const t = f.age;
+
+    const sway = f.sway * Math.min(1, t);                      // eases in, so the leaf doesn't jump
+    const drop = f.speed * t * Math.min(1, 0.3 + t);           // starts slow, full speed after ~0.7 s
+    tmpPos.set(
+      f.start.x + f.drift.x * t + Math.sin(t * f.swayRate + f.phase) * sway,
+      Math.max(f.ground, f.start.y - drop),
+      f.start.z + f.drift.z * t + Math.sin(t * f.swayRate * 0.8 + f.phase + 1.3) * sway
+    );
+
+    if (tmpPos.y === f.ground) {
+      tmpQuat.setFromEuler(tmpEuler.set(-Math.PI / 2, 0, f.phase));   // lie flat on the ground
+      leaf.state = 'landed';
+      falling.splice(k, 1);
+    } else {
+      tmpQuat.setFromAxisAngle(f.spinAxis, f.spin * t).premultiply(f.startQuat);
+    }
+    leafMesh.setMatrixAt(i, tmpMatrix.compose(tmpPos, tmpQuat, f.scale));
+  }
+  leafMesh.instanceMatrix.needsUpdate = true;
+}
+
+// Leaves turn from green to gold to brown while still on the branch, then fall.
+function updateTurning() {
+  let changed = false;
+  for (let k = turning.length - 1; k >= 0; k--) {
+    const i = turning[k];
+    const t = Math.min(1, (clock - leaves[i].turnAt) / TURN_SECONDS);
+    if (t < 0) continue;
+    if (t < 0.5) tmpColor.lerpColors(leaves[i].color, GOLD_LEAF, t * 2);
+    else tmpColor.lerpColors(GOLD_LEAF, DRY_LEAF, t * 2 - 1);
+    leafMesh.setColorAt(i, tmpColor);
+    changed = true;
+    if (t === 1) {
+      turning.splice(k, 1);
+      dropLeaf(i);
+    }
+  }
+  if (changed) leafMesh.instanceColor.needsUpdate = true;
+}
+
+// ---------- Loop ----------
+// requestAnimationFrame runs at the screen's rate; we only render when a 30 fps slot has passed.
+// With reduced motion on: no orbit, wind, water or rabbits, and the loop stops once nothing changes.
+
+function wake() {
+  if (running || document.hidden || !renderer) return;
+  running = true;
+  lastRender = performance.now() - FRAME_MS;   // render right away, without a time jump
+  requestAnimationFrame(frame);
+}
+
+function frame(now) {
+  if (document.hidden) { running = false; return; }
+
+  if (now - lastRender >= FRAME_MS - 2) {
+    const dt = Math.min((now - lastRender) / 1000, 0.1);
+    lastRender = now;
+    const workStart = performance.now();
+    clock += dt;
+    if (!reduceMotion) {
+      orbitAngle += dt * TAU / ORBIT_SECONDS;
+      motion.value += dt;
+      if (animalsOn) updateRabbit(dt);
+    }
+    placeCamera();
+    updateDroops(dt);
+    updateTurning();
+    updateFalling(dt);
+    if (falling.length || droops.length) shadowStale = true;
+    if (shadowStale && clock >= shadowAt) {
+      paintShadow();
+      shadowStale = false;
+      shadowAt = clock + SHADOW_SECONDS;
+    }
+    render();
+    statWork += performance.now() - workStart;
+    statFrames++;
+  }
+
+  running = !reduceMotion || shadowStale || falling.length > 0 || droops.length > 0 || turning.length > 0;
+  updateStats(now);
+  if (running) requestAnimationFrame(frame);
+}
+
+function updateStats(now) {
+  if (running && now - statSince < 1000) return;
+  const onTree = leaves.filter((l) => l.state === 'attached').length;
+  const lines = running
+    ? [`${Math.round(statFrames * 1000 / (now - statSince))} fps (cap 30)`, `${(statWork / Math.max(statFrames, 1)).toFixed(1)} ms work per frame`]
+    : ['Idle: nothing moving, nothing drawn'];
+  lines.push(`${onTree} leaves on the tree`, `Tree seed ${treeSeed}`);
+  if (reduceMotion) lines.push('Motion off (reduced motion)');
+  document.getElementById('stats').textContent = lines.join('\n');
+  statFrames = 0;
+  statWork = 0;
+  statSince = now;
+}
+</script>
+</body>
+</html>

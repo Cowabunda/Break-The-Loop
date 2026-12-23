@@ -14,6 +14,7 @@ Anything marked **Undecided** must be discussed before it is implemented.
 | Request validation | `zod`, in routes | Checks incoming data at runtime, which TypeScript can't; one schema also gives the type. |
 | Migrations | Numbered `.sql` files and our own small runner | Keeps a repeatable history of schema changes. Each file runs in a transaction; mistakes are fixed with a new file, not a rollback. |
 | Web | React + Vite | Component model for forms and dashboard; same mental model as React Native. |
+| Tree graphics | Three.js | Draws a stylised 3D tree, easier on older devices than a realistic one. |
 | Workspaces | npm workspaces | Links `server/`, `web/` and `shared/`; built into npm. |
 | Dev runner | `tsx` | Runs TypeScript in development without a build step. |
 | Tests | Vitest | One test tool for both server and web. |
@@ -26,6 +27,7 @@ server/   Express API, database access, scoring and suggestion engine
 web/      React + Vite client
 shared/   API types used by server and web (api.d.ts)
 mobile/   added in semester 2
+prototypes/  experiments, not production code
 ```
 
 `shared/` holds type declarations only, no running code.
@@ -128,7 +130,19 @@ For a new craving:
 
 Rules-based and explainable by design. Machine learning stays out of scope unless revisited in semester 2 (see `PROJECT.md`).
 
-## 7. Privacy
+## 7. The Tree
+
+The web app's background is a tree whose condition reflects how the user is doing. It sits in the centre of the screen and every page is drawn over it.
+
+- Moving between pages does not reload or redraw the tree; only the page content changes.
+- Logging a cigarette makes some leaves fall and weakens one branch. Changes of state animate instead of jumping.
+- The page colour follows the tree, from a green-tinted beige toward a dimmer brown. It darkens enough to notice, never close to black.
+- The darkest state (a black tree) is shown only on a day when the user resisted no craving. Provisional, may change.
+- The background moves slowly so the tree feels alive. Motion must stay cheap on weak devices (CSS transforms, no continuous script work) and stops when the user's system asks for reduced motion.
+
+Not decided yet: what sets the other states, where the state is calculated (server or web), how the tree moves (continuously, or a still camera with wind in gusts), and what happens on devices that can't show 3D.
+
+## 8. Privacy
 
 Craving and smoking logs are sensitive.
 
@@ -136,7 +150,8 @@ Craving and smoking logs are sensitive.
 - Every query for user data is scoped by the authenticated `user_id`.
 - Passwords and session tokens are stored only as hashes.
 
-## 8. Undecided
+## 9. Undecided
 
 - Chart rendering for the dashboard.
 - Hosting and deployment.
+- What sets the tree's state, where it is calculated, how it moves, and what happens on devices that can't show 3D (see §7).

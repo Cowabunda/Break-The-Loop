@@ -40,3 +40,22 @@ score = 6 + min(5, 6) = 11
   - deciding on the suggestions score table later (how strong the craving is = which suggestions pop up).
   - changed the initial tools to build the website to React, TypeScript, and vitest for testing.
 
+## 16/12/2026
+ - Start doing prototypes for the website, added an idea for a tree for a visual to how the user is doing on his journey.
+ - instead of photo realistic for the picture, ive decided a stylized tree using Three.js, so its easier on older devices, might change it into hyperrealistic later on using blender.
+
+## 22/12/2026
+ - Updated Architecture.md, added Three.js for the tree and the prototypes folder, how the tree moves and what happens on devices that cant show 3D is still undecided.
+
+## 23/12/2026
+ - Changed the tree from a Nile acacia to a sycamore fig, the acacia looked too empty even with 7000 leaves. Saved the old one in prototypes/tree/acacia-backup.html.
+ - Fig has slimmer leaves and 4400 of them instead of 7000, so the branches inside can be seen and its lighter to draw.
+ - Zoomed in on the tree and made the camera 2x slower.
+ - Trunk now has roots and uneven bark, and leaves are lighter on the sunny side and darker underneath.
+ - Added a shadow that follows the shape of the tree, it gets thinner when leaves fall.
+ - Added sunlight and sun rays that come through the leaves, drawn in a small image so its not heavy.
+ - Branches can go outside the lens now, blurred like the rest of the background.
+ - Made the ground larger.
+ - After a cigarette the leaves turn gold then brown, then fall, instead of falling green and changing color on the ground.
+ - Changed the flowers and pods idea to figs, numbers are still to be decided.
+ - Testing on an old device is paused for now, still needs to be done.
