@@ -41,8 +41,9 @@ Server code is split by responsibility:
 
 ## 3. Authentication
 
-- Email + hashed password.
-- On login, the server creates a random session token, stored in a `sessions` table.
+- Email + hashed password. Emails are trimmed and lowercased, and each can have only one account. Passwords need at least 12 characters, with at least one letter and one number.
+- Set up saves nothing until its last step. The user, their baseline and their session are then created in one transaction.
+- On login, the server creates a random session token, stored in a `sessions` table. It lasts 7 days from login.
 - Web sends it as an httpOnly cookie; mobile will send it as a header. Same table, same check.
 - Logging out or revoking a session deletes its row.
 - Deleting an account deletes all of that user's data.
@@ -50,11 +51,11 @@ Server code is split by responsibility:
 
 ## 4. Data Model
 
-Conventions: every table has `id` and `created_at`. User-owned tables have `user_id`. All times are `timestamptz`, stored in UTC. The browser sends the user's time zone with dashboard requests, so days are counted in local time.
+Conventions: every table has `id` and `created_at`. User-owned tables have `user_id`. All times are `timestamptz`, stored in UTC. Days are counted in the user's own time zone, which is saved from the browser at signup, so past days don't move when they travel.
 
 | Table | Purpose | Key columns |
 |---|---|---|
-| `users` | Accounts | `email`, `password_hash`, `name`, `tree_seed`, `tree_version` (both set at signup) |
+| `users` | Accounts | `email`, `password_hash`, `name`, `time_zone`, `tree_seed`, `tree_version` (the last three set at signup) |
 | `sessions` | Login sessions | `user_id`, `token_hash`, `expires_at` |
 | `baselines` | Smoking baseline and goal, one row per change | `cigarettes_per_day`, `pack_price`, `cigarettes_per_pack`, `currency`, `goal_type` (`quit` / `reduce`), `quit_date` (nullable, the day the user plans to stop smoking), `target_per_day` (nullable) |
 | `triggers` | Built-in and user-created triggers | `name`, `default_weight`, `category` (nullable), `parent_id` (nullable), `user_id` (nullable, empty for built-in) |
@@ -101,7 +102,8 @@ A dismissible prompt below the account bubble offers to record what triggered th
 - Changing the time of a craving or cigarette recalculates the links by the 20-minute rule. Cigarettes marked `time_estimated` instead stay linked to their craving and move with it, until the user gives them a time.
 - If a craving loses its last linked cigarette through a correction, its outcome becomes empty again.
 - Changing the price or goal adds a `baselines` row. Each day uses the latest row saved by the end of that day, so past spending and past days don't change.
-- `cigarettes_per_day` must be above 0, and `target_per_day` must be below it.
+- `cigarettes_per_day` is a whole number, 1 or more.
+- A `quit` goal has no target, and its quit date is optional. A `reduce` goal has no quit date, and its target is a whole number from 1 to one below the baseline. Someone who smokes 1 a day can only choose `quit`.
 
 ## 5. Craving Severity Score
 
@@ -160,7 +162,7 @@ The web app's background is a tree whose condition reflects how the user is doin
 - When a menu covers the page, the tree draws itself small and blurred, and the page content fades out. There is no CSS background blur, because it is slow on old devices.
 - The page colour follows the tree, from a green-tinted beige toward a dimmer brown. It darkens enough to notice, never close to black.
 - The darkest state (a black tree) is shown after 3 hard days in a row, and never before the quit date. A hard day is one with at least as many cigarettes as the baseline and no craving resisted. Failed cravings are not counted, so logging them never makes the tree worse. Unknown days are skipped. Resisting a craving ends it at once, on any day, even an unknown one. A finished known day that isn't hard also ends it. The tree then grows back with the condition.
-- The background moves slowly so the tree feels alive. Motion must stay cheap on weak devices (CSS transforms, no continuous script work) and stops when the user's system asks for reduced motion.
+- The tree moves continuously in 3D (a slow camera orbit, wind and water), drawn at no more than 30 frames per second. If a device stays slow, the image gets less sharp. Drawing pauses while the tab is hidden, and the motion stops when the user's system asks for reduced motion.
 
 ### Condition
 
@@ -190,7 +192,7 @@ condition = progress − (damage × progress × progress)
   - Cigarettes from a check-in have no time, so cravings resisted that day don't heal them.
 - A user's tree never changes shape. Changing the generation code makes a new version for new users; the old versions stay in the code, and `tree_version` says which one a user has.
 
-Not decided yet: how the tree looks at each condition, how the tree moves (continuously, or a still camera with wind in gusts), and what happens on devices that can't show 3D.
+Not decided yet: how the tree looks at each condition, and what happens on devices that can't show 3D.
 
 ## 8. Privacy
 
@@ -204,4 +206,5 @@ Craving and smoking logs are sensitive.
 
 - Chart rendering for the dashboard.
 - Hosting and deployment.
-- How the tree looks at each condition, how it moves, and what happens on devices that can't show 3D (see §7).
+- How the tree looks at each condition, and what happens on devices that can't show 3D (see §7).
+- What to do when a user moves to another country or stays there a while. Days are counted in the time zone from signup, so a new day could start in the middle of their day.

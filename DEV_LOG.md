@@ -72,3 +72,7 @@ score = 6 + min(5, 6) = 11
  - Added check-ins for days with no logs, editing logs, price and goal history, and deleting an account to the architecture.
  - Cigarettes added after the 20 minute question now use the craving's time instead of the end of the 20 minutes, so they stay on the right day.
  - Tested the rules with a small simulator on 60,000 random histories, numbers might still change after testing with users.
+ - Decided the sign up and log in rules: the account is made after the last set up step, passwords need 12 characters with a letter and a number, and a log in lasts a week.
+ - Days are counted in the time zone from sign up, what to do when someone moves to another country is still undecided.
+ - Keeping the 3D motion for the tree.
+ - Planned the first part of the website (project and database, server, then the pages), starting on it tomorrow.
