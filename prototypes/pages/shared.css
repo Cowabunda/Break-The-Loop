@@ -1,0 +1,28 @@
+/* Shared by the page prototypes: palette, type, bubbles and the green dashes. */
+:root {
+  --page: #F4EEE3; --pale: #FBF8F1; --fill: #E6DCCB; --border: #CDBDA4;
+  --bark: #6B5442; --text: #33291F; --leaf: #6F9358; --action: #57774A;
+  /* A leaf-shaped stroke that is already blurred. The blur is part of the picture, so moving it costs almost nothing. */
+  --dash-far: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 600 160' preserveAspectRatio='none'%3E%3Cfilter id='b' x='-20%25' y='-150%25' width='140%25' height='400%25'%3E%3CfeGaussianBlur stdDeviation='15'/%3E%3C/filter%3E%3Cpath filter='url(%23b)' fill='%238FAA7B' d='M50 96C190 48 400 46 550 70 410 92 200 118 50 96Z'/%3E%3C/svg%3E");
+  --dash-mid: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 600 160' preserveAspectRatio='none'%3E%3Cfilter id='b' x='-20%25' y='-150%25' width='140%25' height='400%25'%3E%3CfeGaussianBlur stdDeviation='8'/%3E%3C/filter%3E%3Cpath filter='url(%23b)' fill='%236F9358' d='M40 92C190 50 400 50 560 68 410 86 200 110 40 92Z'/%3E%3C/svg%3E");
+  --dash-near: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 600 160' preserveAspectRatio='none'%3E%3Cfilter id='b' x='-20%25' y='-150%25' width='140%25' height='400%25'%3E%3CfeGaussianBlur stdDeviation='5'/%3E%3C/filter%3E%3Cpath filter='url(%23b)' fill='%2357774A' d='M36 90C190 58 400 54 566 70 410 82 200 102 36 90Z'/%3E%3C/svg%3E");
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { background: var(--page); }
+body { margin: 0; color: var(--text); font: 500 18px/1.6 Raleway, system-ui, sans-serif; font-variant-numeric: lining-nums; }   /* Raleway's normal digits sit at uneven heights */
+h1, h2, p { margin: 0; }
+h1, h2 { font-weight: 800; letter-spacing: -0.02em; line-height: 1.08; text-wrap: balance; }
+a { color: inherit; }
+:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+
+/* Bubbles: round, with a thin edge more solid than the fill and one small reflection. */
+.bubble { position: relative; display: inline-grid; place-items: center; min-height: 48px; padding: 0 26px; border-radius: 999px; border: 1px solid rgba(51, 41, 31, 0.4); background: rgba(251, 248, 241, 0.8); color: var(--text); font: 600 17px/1.2 Raleway, system-ui, sans-serif; text-align: center; text-decoration: none; cursor: pointer; }
+.bubble::after { content: ''; position: absolute; top: 7px; left: 15px; width: 13px; height: 4px; border-radius: 50%; background: rgba(255, 255, 255, 0.7); transform: rotate(-14deg); pointer-events: none; }
+.bubble.main { background: var(--action); color: var(--pale); border-color: rgba(251, 248, 241, 0.4); }
+.bubble.main::after { background: rgba(255, 255, 255, 0.5); }
+
+.dash { position: absolute; left: 0; top: var(--y); width: var(--w); height: calc(var(--w) * var(--h, 0.2)); background: center / 100% 100% no-repeat; pointer-events: none; }
+.far { background-image: var(--dash-far); opacity: 0.55; }
+.mid { background-image: var(--dash-mid); opacity: 0.46; }
+.near { background-image: var(--dash-near); opacity: 0.42; }

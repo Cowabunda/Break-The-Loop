@@ -59,3 +59,16 @@ score = 6 + min(5, 6) = 11
  - After a cigarette the leaves turn gold then brown, then fall, instead of falling green and changing color on the ground.
  - Changed the flowers and pods idea to figs, numbers are still to be decided.
  - Testing on an old device is paused for now, still needs to be done.
+ - Tested the tree by slowing down the CPU, graphics and memory on my mac to act like older devices. Old laptops and mid range phones should get 30 fps, very cheap phones got 24 fps, and with no graphics chip its 2-3 fps. Still needs a real old device.
+ - If a device stays slow for 5 seconds the tree gets a little less sharp by itself, which brought the slow phone test back to 30 fps.
+ - Made a prototype for the log in page, Break the Loop in bold Raleway at the top, green blurred dashes moving across the screen, and two bubbles for log in and set up. Each bubble opens into its form, on phones it takes over the screen.
+ - Set up asks how many cigarettes a day, the pack price, the goal (quit or cut down), then the account. Nothing is saved yet, its only a prototype.
+ - Made a page that explains how the app works in simple words without any equations.
+
+## 26/12/2026
+ - Decided how the tree's condition works and updated Architecture.md. It looks at the last 7 days compared to the user's goal, and a slip damages it on top of that.
+ - Resisting a craving now heals the damage, stronger cravings heal more, up to half per day.
+ - The tree turns black after 3 days in a row of smoking as much as before or more without resisting any craving, and days before the quit date dont count.
+ - Added check-ins for days with no logs, editing logs, price and goal history, and deleting an account to the architecture.
+ - Cigarettes added after the 20 minute question now use the craving's time instead of the end of the 20 minutes, so they stay on the right day.
+ - Tested the rules with a small simulator on 60,000 random histories, numbers might still change after testing with users.

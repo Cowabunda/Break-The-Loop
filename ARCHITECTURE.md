@@ -45,6 +45,8 @@ Server code is split by responsibility:
 - On login, the server creates a random session token, stored in a `sessions` table.
 - Web sends it as an httpOnly cookie; mobile will send it as a header. Same table, same check.
 - Logging out or revoking a session deletes its row.
+- Deleting an account deletes all of that user's data.
+- Sending emails and resetting passwords wait for semester 2.
 
 ## 4. Data Model
 
@@ -52,20 +54,21 @@ Conventions: every table has `id` and `created_at`. User-owned tables have `user
 
 | Table | Purpose | Key columns |
 |---|---|---|
-| `users` | Accounts | `email`, `password_hash` |
+| `users` | Accounts | `email`, `password_hash`, `name`, `tree_seed`, `tree_version` (both set at signup) |
 | `sessions` | Login sessions | `user_id`, `token_hash`, `expires_at` |
-| `baselines` | Smoking baseline and goal | `cigarettes_per_day`, `pack_price`, `cigarettes_per_pack`, `currency`, `goal_type` (`quit` / `reduce`), `quit_date` (nullable), `target_per_day` (nullable) |
+| `baselines` | Smoking baseline and goal, one row per change | `cigarettes_per_day`, `pack_price`, `cigarettes_per_pack`, `currency`, `goal_type` (`quit` / `reduce`), `quit_date` (nullable, the day the user plans to stop smoking), `target_per_day` (nullable) |
 | `triggers` | Built-in and user-created triggers | `name`, `default_weight`, `category` (nullable), `parent_id` (nullable), `user_id` (nullable, empty for built-in) |
 | `cravings` | An urge, whether or not the user smoked | `occurred_at`, `intensity` (1–10), `outcome` (`resisted` / `smoked` / null), `followed_up_at` (nullable), `notes` |
 | `craving_triggers` | Triggers for a craving (many per craving) | `craving_id`, `trigger_id` |
-| `cigarettes` | A cigarette actually smoked | `smoked_at`, `craving_id` (nullable), `trigger_id` (nullable), `notes` |
+| `cigarettes` | A cigarette actually smoked | `smoked_at`, `time_estimated`, `craving_id` (nullable), `trigger_id` (nullable), `notes` |
+| `day_checkins` | The user's answer for a day with no logged cigarettes | `date`, `answer` (`smoke_free` / `smoked` / `unknown`), `cigarette_count` (nullable); one row per user and date |
 | `suggestions` | Seeded coping strategies | `text`, `min_score`, `max_score` |
 | `suggestion_triggers` | Triggers a suggestion addresses | `suggestion_id`, `trigger_id` |
 | `suggestion_feedback` | Whether a shown suggestion helped | `suggestion_id`, `craving_id`, `score_at_time`, `helpful` |
 
 Rules this model enforces:
 
-- **Cravings and cigarettes are separate records, linked when one leads to the other.** Cigarette counts, spending, and smoke-free progress come only from `cigarettes`. Craving stats and `personal_factor` come only from `cravings`.
+- **Cravings and cigarettes are separate records, linked when one leads to the other.** Cigarette counts, spending, and smoke-free progress come from `cigarettes`, plus `day_checkins` for days answered later. Craving stats and `personal_factor` come only from `cravings`.
 - **One urge = one craving row**, regardless of how many triggers it has.
 - A cigarette's trigger and a craving's outcome are both optional, so quick logging stays fast.
 
@@ -73,14 +76,32 @@ Rules this model enforces:
 
 - A cigarette logged within 20 minutes of a craving is linked to it (the latest one, if several) and marks it `smoked`.
 - After 20 minutes the app asks, in the app, how many cigarettes were smoked, pre-filled with the number already linked. If the user is away, it asks on their next visit. Real notifications wait for semester 2.
-- The answer is the total for that craving: linked cigarettes are added or removed to match. `0` means `resisted`; 1 or more means `smoked`.
-- A logged cigarette gets the time it was logged. Cigarettes added by a follow-up answer get the end of that craving's 20-minute window.
+- The answer is the total for that craving: linked cigarettes are added or removed to match. When some must be removed, the ones marked `time_estimated` go first; if that isn't enough, the user picks which logged ones to remove. `0` means `resisted`; 1 or more means `smoked`.
+- A logged cigarette gets the time it was logged. Cigarettes added by a follow-up answer get the craving's own time and are marked `time_estimated`. If the craving's 20 minutes cross midnight, the app asks which day they were smoked; the next day means its first minute.
 - A craving counts once toward `personal_factor`, however many cigarettes followed it.
 - No answer and no linked cigarette leaves the outcome empty.
 
 ### Cigarettes without a craving
 
-A dismissible prompt at the top right offers to record what triggered the cigarette, saved in `cigarettes.trigger_id`. These do not affect `personal_factor`: only cravings can show both smoking and resisting.
+A dismissible prompt below the account bubble offers to record what triggered the cigarette, saved in `cigarettes.trigger_id`. These do not affect `personal_factor`: only cravings can show both smoking and resisting.
+
+### Days with no logged cigarettes
+
+- A past day with no logged cigarette and no answer is unknown, even if it has a resisted craving. Today is never unknown: it counts from midnight with what is logged so far.
+- On the next visit the app asks about unknown days, after any craving follow-ups. A long absence gets one answer for all its days: all smoke-free, smoked some, or don't remember. "Don't remember" is saved as `unknown`, so the app doesn't ask again.
+- "Smoked some" also asks roughly how many a day. The number is saved on the day, not as `cigarettes` rows with invented times. If it is skipped, the day ends a smoke-free streak but is otherwise treated as unknown.
+- Unknown days pause streaks and figs, and stay out of averages.
+- A day's total is the larger of its logged cigarettes and its `cigarette_count`, so nothing is counted twice.
+- Users can change their answer for a day later.
+
+### Changing logs and baselines
+
+- Users can delete a log or change its time, including the estimated time of a cigarette added by a follow-up answer. Totals, spending, `personal_factor` and the tree are calculated from the logs, never stored, so a correction updates all of them.
+- Deleting a craving keeps its cigarettes, without the link.
+- Changing the time of a craving or cigarette recalculates the links by the 20-minute rule. Cigarettes marked `time_estimated` instead stay linked to their craving and move with it, until the user gives them a time.
+- If a craving loses its last linked cigarette through a correction, its outcome becomes empty again.
+- Changing the price or goal adds a `baselines` row. Each day uses the latest row saved by the end of that day, so past spending and past days don't change.
+- `cigarettes_per_day` must be above 0, and `target_per_day` must be below it.
 
 ## 5. Craving Severity Score
 
@@ -135,12 +156,41 @@ Rules-based and explainable by design. Machine learning stays out of scope unles
 The web app's background is a tree whose condition reflects how the user is doing. It sits in the centre of the screen and every page is drawn over it.
 
 - Moving between pages does not reload or redraw the tree; only the page content changes.
-- Logging a cigarette makes some leaves fall and weakens one branch. Changes of state animate instead of jumping.
+- Every logged cigarette makes a few leaves fall. Branches weaken only when the condition drops. Changes of state animate instead of jumping.
+- When a menu covers the page, the tree draws itself small and blurred, and the page content fades out. There is no CSS background blur, because it is slow on old devices.
 - The page colour follows the tree, from a green-tinted beige toward a dimmer brown. It darkens enough to notice, never close to black.
-- The darkest state (a black tree) is shown only on a day when the user resisted no craving. Provisional, may change.
+- The darkest state (a black tree) is shown after 3 hard days in a row, and never before the quit date. A hard day is one with at least as many cigarettes as the baseline and no craving resisted. Failed cravings are not counted, so logging them never makes the tree worse. Unknown days are skipped. Resisting a craving ends it at once, on any day, even an unknown one. A finished known day that isn't hard also ends it. The tree then grows back with the condition.
 - The background moves slowly so the tree feels alive. Motion must stay cheap on weak devices (CSS transforms, no continuous script work) and stops when the user's system asks for reduced motion.
 
-Not decided yet: what sets the other states, where the state is calculated (server or web), how the tree moves (continuously, or a still camera with wind in gusts), and what happens on devices that can't show 3D.
+### Condition
+
+The server calculates two numbers from 0 (smoking as much as the baseline) to 1 (at the goal): `progress` over the last week, and `condition`, which is what the tree shows. Both are pure functions in `engine`.
+
+```
+day score = (baseline − cigarettes that day) ÷ (baseline − target), limited to 0–1
+progress  = average of the last 7 known days' scores
+damage    = 2 ÷ (baseline − target, at least 20) for each cigarette over the target, at most 50%
+condition = progress − (damage × progress × progress)
+```
+
+- The target is 0 for users who are quitting, also before their quit date, so cutting down early counts.
+- The quit date is the start of quitting. Days before it do no damage and are never hard days, and damage left from earlier days is cleared. Without a quit date, and for users cutting down, all the rules apply from signup.
+- Each day is scored against the baseline and goal in force that day.
+- Until there are 7 known days, the missing ones score 0. A new tree starts at 0 and can only improve.
+- Today is one of the 7. It scores the lower of its own score so far and the average of the other six, so logging a cigarette today never improves the tree.
+- For a gap of 20 or less, that is 10% per cigarette. A larger gap makes each one count less, so cutting down from a high baseline shows. The minimum of 20 keeps one slip from being too harsh on light smokers.
+- Damage has more effect the better the user was doing. It can't turn the tree black.
+- Each known day starts with half of the damage left the day before. The damage shown is the larger of that and today's, not the sum.
+- The numbers for damage, healing and hard days are starting values, to be tuned in testing.
+- **Resisting heals damage.** Each resisted craving multiplies the damage from cigarettes smoked before it, today or on earlier days, by `1 − healing score ÷ 16`.
+  - `healing score = intensity + min( Σ default_weight, 6 )`. This is the craving score of §5 without `personal_factor`, because that rises with past smoking, and smoking more must never heal the tree more.
+  - However many cravings are resisted in a day, at least half of the damage they started from remains: half of what today's cigarettes would do without healing, and half of what was left from earlier days. This limits the effect of exaggerated ratings.
+  - It never raises `progress`.
+  - It also works on unknown days, which otherwise leave the damage unchanged.
+  - Cigarettes from a check-in have no time, so cravings resisted that day don't heal them.
+- A user's tree never changes shape. Changing the generation code makes a new version for new users; the old versions stay in the code, and `tree_version` says which one a user has.
+
+Not decided yet: how the tree looks at each condition, how the tree moves (continuously, or a still camera with wind in gusts), and what happens on devices that can't show 3D.
 
 ## 8. Privacy
 
@@ -154,4 +204,4 @@ Craving and smoking logs are sensitive.
 
 - Chart rendering for the dashboard.
 - Hosting and deployment.
-- What sets the tree's state, where it is calculated, how it moves, and what happens on devices that can't show 3D (see §7).
+- How the tree looks at each condition, how it moves, and what happens on devices that can't show 3D (see §7).

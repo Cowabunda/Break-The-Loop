@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How it works prototype · Break the Loop</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Raleway:wght@500;600;800&display=swap">
+<link rel="stylesheet" href="shared.css">
+<style>
+  .wind { position: absolute; inset: 0 0 auto; height: 560px; overflow: hidden; }
+  .wind .dash { transform: translateX(var(--x)) rotate(-6deg); }
+  main { position: relative; width: min(980px, 100%); margin: 0 auto; padding: 28px 24px 96px; }
+  .back { display: inline-flex; align-items: center; min-height: 44px; font-size: 16px; font-weight: 600; text-underline-offset: 4px; }
+  h1 { margin-top: clamp(36px, 8vh, 88px); font-size: clamp(44px, 8vw, 92px); letter-spacing: -0.035em; line-height: 1; }
+  .lead { max-width: 34ch; margin-top: 22px; font-size: clamp(20px, 2.2vw, 25px); line-height: 1.45; }
+  section { margin-top: clamp(72px, 11vh, 120px); }
+  h2 { font-size: clamp(30px, 4vw, 42px); }
+  h3 { margin: 0; font-size: 21px; font-weight: 800; line-height: 1.3; }
+  section p { max-width: 58ch; margin-top: 14px; }
+
+  .moments { margin: 34px 0 0; padding: 0; list-style: none; display: grid; gap: 38px; }
+  .moments li { display: grid; grid-template-columns: 250px 1fr; gap: 6px 48px; align-items: start; }
+  .moments p { margin: 0; }
+  .triggers { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+  .triggers span { min-height: 42px; padding: 0 20px; font-size: 16px; cursor: default; }
+
+  .tree { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 56px; align-items: center; }
+  .tree img { display: block; width: 100%; height: auto; border-radius: 50%; }
+
+  .week { display: grid; grid-template-columns: repeat(7, minmax(0, 76px)); gap: 12px; margin: 30px 0 0; padding: 0; list-style: none; text-align: center; font-size: 15px; }
+  .day { display: block; width: 100%; aspect-ratio: 1; margin-bottom: 8px; padding: 0; min-height: 0; cursor: default; }
+  .day::after { top: 17%; left: 19%; width: 17%; height: 6%; transform: rotate(-38deg); }
+  .day.free { background: var(--leaf); }
+  .day.some { background: #B79A7C; }
+  .day.empty { background: none; border: 2px dashed var(--bark); }
+  .day.empty::after { content: none; }
+  .key { font-size: 16px; color: var(--bark); }
+
+  .notes { display: grid; grid-template-columns: 1fr 1fr; gap: 44px 56px; }
+  .notes p { margin-top: 8px; }
+  .end { margin-top: 88px; }
+  .end .bubble { min-height: 60px; padding: 0 38px; font-size: 20px; }
+
+  @media (max-width: 720px) {
+    .moments li, .tree, .notes { grid-template-columns: 1fr; }
+    .tree { gap: 32px; }
+    .week { gap: 6px; font-size: 14px; }
+  }
+</style>
+</head>
+<body>
+<div class="wind" aria-hidden="true">
+  <i class="dash far" style="--y: 2%; --w: 78vw; --h: .16; --x: 40vw"></i>
+  <i class="dash mid" style="--y: 46%; --w: 40vw; --h: .16; --x: 62vw"></i>
+  <i class="dash near" style="--y: 22%; --w: 22vw; --h: .16; --x: 74vw"></i>
+</div>
+
+<main>
+  <a class="back" href="login.html">Back</a>
+  <h1>How it works</h1>
+  <p class="lead">You note when you want a cigarette and when you have one. The app shows you what keeps setting it off, and gives you something else to try.</p>
+
+  <section>
+    <h2>When you want a cigarette</h2>
+    <ol class="moments">
+      <li>
+        <h3>Log the craving</h3>
+        <div>
+          <p>Say how strong it is and tap what set it off. You can pick more than one, or add your own.</p>
+          <div class="triggers"><span class="bubble">Stressed</span><span class="bubble">Coffee / Tea</span><span class="bubble">With other smokers</span><span class="bubble">Bored</span></div>
+        </div>
+      </li>
+      <li>
+        <h3>Try a suggestion</h3>
+        <p>You get ideas that fit that moment. A strong craving on a stressful day gets different ideas from a mild one with your coffee.</p>
+      </li>
+      <li>
+        <h3>Say how it went</h3>
+        <p>After 20 minutes the app asks if you smoked. Either answer is useful, because it shows which moments are hard for you.</p>
+      </li>
+      <li>
+        <h3>Say what helped</h3>
+        <p>Suggestions that work for you move up your list, and the ones that don’t move down.</p>
+      </li>
+    </ol>
+    <p style="margin-top: 38px">Smoked without a craving first? Just log the cigarette. The app may ask what led to it, and you can skip that.</p>
+  </section>
+
+  <section class="tree">
+    <img src="tree.webp" width="861" height="861" alt="A leafy sycamore fig with a thick trunk, seen through a round lens.">
+    <div>
+      <h2>Your tree</h2>
+      <p>You get your own tree when you join, and it stays yours. It shows how you’re doing against your own goal. If you want to quit, that means no cigarettes. If you want to cut down to five a day, a day with five is a good day.</p>
+      <p>It looks at your last week, not just today. Every cigarette drops a few leaves, but the branches only weaken if you go over your goal. The better you’ve been doing, the more a slip shows. It heals over the next few days, and faster when you resist a craving.</p>
+      <p>The tree turns black only after three days in a row of smoking as much as you used to, or more, without resisting a single craving. One slip can’t cause that, and neither can the days before your quit date. A black tree isn’t dead either: resist one craving and it starts to grow back.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>Days you don’t log</h2>
+    <ol class="week">
+      <li><span class="bubble day free"></span>Mon</li>
+      <li><span class="bubble day free"></span>Tue</li>
+      <li><span class="bubble day some"></span>Wed</li>
+      <li><span class="bubble day free"></span>Thu</li>
+      <li><span class="bubble day empty"></span>Fri</li>
+      <li><span class="bubble day free"></span>Sat</li>
+      <li><span class="bubble day some"></span>Sun</li>
+    </ol>
+    <p class="key">Green days had no cigarettes, brown days had some, and Friday is empty.</p>
+    <p>An empty day could mean you didn’t smoke, or that you forgot to log. The app doesn’t guess. It asks the next time you open it. If you don’t remember, say so, and that day won’t help or hurt your tree or your streak.</p>
+  </section>
+
+  <section class="notes">
+    <div>
+      <h3>If you make a mistake</h3>
+      <p>Change the time of a log or delete it. Your totals and your tree correct themselves, and the leaves come back.</p>
+    </div>
+    <div>
+      <h3>If your goal or the price changes</h3>
+      <p>Update it in the app. The new goal or price counts from that day on, and your past days stay as they were.</p>
+    </div>
+    <div>
+      <h3>Your data</h3>
+      <p>The app keeps only what it needs: your account details, your goal and your logs. If you delete your account, all of it is deleted.</p>
+    </div>
+    <div>
+      <h3>What it can’t do</h3>
+      <p>It can help you understand a habit, but it isn’t medical care and it can’t promise you’ll quit. For medical help, talk to a doctor or pharmacist.</p>
+    </div>
+  </section>
+
+  <p class="end"><a class="bubble main" href="login.html#setup">Set up</a></p>
+</main>
+</body>
+</html>

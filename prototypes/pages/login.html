@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log in prototype · Break the Loop</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Raleway:wght@500;600;800&display=swap">
+<link rel="stylesheet" href="shared.css">
+<style>
+  body { min-height: 100vh; min-height: 100dvh; }
+  #wind { position: fixed; inset: 0; overflow: hidden; }
+  #wind .dash { will-change: transform; animation: drift var(--t) linear infinite; animation-delay: var(--at); }
+  @keyframes drift {
+    from { transform: translate3d(-105%, 3vw, 0) rotate(-4deg); }
+    to { transform: translate3d(105vw, -7vw, 0) rotate(-8deg); }
+  }
+
+  main { position: relative; display: flex; flex-direction: column; align-items: center; min-height: 100vh; min-height: 100dvh; padding: clamp(48px, 11vh, 120px) 20px 40px; text-align: center; }
+  h1 { font-size: clamp(46px, 9.2vw, 124px); letter-spacing: -0.035em; line-height: 1; }
+  .lead { max-width: 30ch; margin-top: 20px; font-size: clamp(18px, 1.6vw, 21px); line-height: 1.45; }
+  .choices { display: flex; justify-content: center; gap: clamp(16px, 3vw, 36px); margin: auto 0; padding: 32px 0; }
+  .choices .bubble { width: clamp(140px, 17vw, 196px); aspect-ratio: 1; padding: 0 18px; align-content: center; gap: 6px; font-size: clamp(22px, 2vw, 26px); font-weight: 800; }
+  .choices .bubble small { font-size: 15px; font-weight: 500; }
+  .choices .bubble::after { top: 17%; left: 19%; width: 17%; height: 6%; transform: rotate(-38deg); }
+
+  /* A bubble opens into its form. On phones the form takes over the screen. */
+  dialog { position: fixed; inset: 0; width: min(500px, calc(100% - 32px)); max-width: none; height: fit-content; max-height: calc(100dvh - 32px); margin: auto; padding: 24px 40px 40px; overflow: auto; color: inherit; background: rgba(251, 248, 241, 0.95); border: 1px solid rgba(51, 41, 31, 0.35); border-radius: 44px; }
+  dialog::backdrop { background: none; }
+  body:has(dialog[open]) main { visibility: hidden; }   /* only the dashes stay behind an open form */
+  dialog[open] { animation: open 420ms cubic-bezier(0.2, 0.7, 0.2, 1); }
+  @keyframes open { from { clip-path: circle(70px at var(--from-x, 50%) var(--from-y, 50%)); } to { clip-path: circle(150% at var(--from-x, 50%) var(--from-y, 50%)); } }
+  .top { display: flex; justify-content: space-between; align-items: center; min-height: 44px; margin: 0 0 20px -14px; font-size: 16px; }
+  .back { min-height: 44px; padding: 0 14px; border: 0; border-radius: 999px; background: none; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
+  h2 { font-size: 30px; }
+  h2:focus { outline: none; }
+  .help { margin-top: 10px; font-size: 16px; line-height: 1.5; color: var(--bark); }
+  label, legend { display: block; margin-top: 22px; padding: 0; font-size: 16px; font-weight: 600; }
+  input, select { width: 100%; min-height: 50px; margin-top: 6px; padding: 0 18px; border: 1px solid #8F7A66; border-radius: 999px; background: #FFFDF8; color: var(--text); font: 500 17px Raleway, system-ui, sans-serif; font-variant-numeric: lining-nums; }
+  input[aria-invalid='true'], select[aria-invalid='true'] { border: 2px solid #8C3B2A; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+  .error { min-height: 24px; margin-top: 14px; font-size: 16px; line-height: 1.5; font-weight: 600; color: #8C3B2A; }
+  .next { width: 100%; margin-top: 8px; }
+  .count { display: grid; grid-template-columns: 56px 1fr 56px; align-items: center; gap: 12px; margin-top: 28px; }
+  .count .bubble { width: 56px; height: 56px; padding: 0; font-size: 26px; }
+  .count .bubble::after { top: 10px; left: 12px; width: 11px; transform: rotate(-38deg); }
+  .count input { min-height: 96px; margin: 0; padding: 0; border-color: transparent; background: none; font-size: 80px; font-weight: 800; text-align: center; letter-spacing: -0.03em; appearance: textfield; -moz-appearance: textfield; }
+  .count input::placeholder { color: var(--border); }
+  .count input::-webkit-inner-spin-button { appearance: none; margin: 0; }
+  fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+  .goals { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 24px; }
+  .goals label { margin: 0; }
+  .goals .bubble { min-height: 64px; }
+  .goals input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+  .goals .bubble:has(:checked) { background: var(--action); color: var(--pale); }
+  .goals .bubble:has(:focus-visible) { outline: 2px solid var(--text); outline-offset: 3px; }
+  [hidden] { display: none !important; }
+
+  @media (max-width: 600px) {
+    dialog { width: 100%; height: 100dvh; max-height: none; padding: 16px 24px 32px; border: 0; border-radius: 0; background: rgba(251, 248, 241, 0.55); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #wind .dash { animation-play-state: paused; }
+    dialog[open] { animation: none; }
+  }
+</style>
+</head>
+<body>
+<!-- --y: height on the screen, --w: length, --t: time to cross, --at: where it starts (a negative delay) -->
+<div id="wind" aria-hidden="true">
+  <i class="dash far" style="--y: 4%; --w: 74vmax; --h: .17; --t: 74s; --at: -31s"></i>
+  <i class="dash far" style="--y: 40%; --w: 82vmax; --h: .16; --t: 86s; --at: -66s"></i>
+  <i class="dash far" style="--y: 72%; --w: 70vmax; --h: .2; --t: 80s; --at: -38s"></i>
+  <i class="dash mid" style="--y: 18%; --w: 40vmax; --t: 52s; --at: -9s"></i>
+  <i class="dash mid" style="--y: 55%; --w: 46vmax; --h: .16; --t: 58s; --at: -45s"></i>
+  <i class="dash mid" style="--y: 84%; --w: 38vmax; --t: 49s; --at: -33s"></i>
+  <i class="dash near" style="--y: 32%; --w: 22vmax; --h: .17; --t: 36s; --at: -27s"></i>
+  <i class="dash near" style="--y: 66%; --w: 26vmax; --h: .15; --t: 40s; --at: -13s"></i>
+  <i class="dash near" style="--y: 90%; --w: 18vmax; --h: .18; --t: 33s; --at: -21s"></i>
+</div>
+
+<main>
+  <h1>Break the Loop</h1>
+  <p class="lead">See what makes you want a cigarette, and find what helps instead.</p>
+  <div class="choices">
+    <button class="bubble main" type="button" data-open="setup">Set up <small>I’m new here</small></button>
+    <button class="bubble" type="button" data-open="login">Log in <small>I have an account</small></button>
+  </div>
+  <a class="bubble" href="how-it-works.html">How it works</a>
+</main>
+
+<dialog id="login" aria-labelledby="login-title">
+  <form novalidate>
+    <div class="top"><button class="back" type="button">Back</button></div>
+    <section>
+      <h2 id="login-title" tabindex="-1">Log in</h2>
+      <label>Email <input type="email" name="email" autocomplete="username" required data-need="Enter your email, like name@example.com."></label>
+      <label>Password <input type="password" name="password" autocomplete="current-password" required data-need="Enter your password."></label>
+      <p class="error" role="alert"></p>
+      <button class="bubble main next">Log in</button>
+    </section>
+  </form>
+</dialog>
+
+<dialog id="setup" aria-label="Set up">
+  <form novalidate>
+    <div class="top"><button class="back" type="button">Back</button> <span class="step"></span></div>
+    <section>
+      <h2 tabindex="-1" id="q-day">How many cigarettes do you smoke on a normal day?</h2>
+      <p class="help">A rough number is fine. Your tree measures your progress from here.</p>
+      <div class="count">
+        <button class="bubble" type="button" data-add="-1" aria-label="One less">−</button>
+        <input type="number" name="perDay" min="1" step="1" placeholder="0" inputmode="numeric" aria-labelledby="q-day" required data-need="Enter a whole number, 1 or more.">
+        <button class="bubble" type="button" data-add="1" aria-label="One more">+</button>
+      </div>
+      <p class="error" role="alert"></p>
+      <button class="bubble main next">Next</button>
+    </section>
+    <section hidden>
+      <h2 tabindex="-1">What does a pack cost?</h2>
+      <p class="help">This is how the app works out what you spend.</p>
+      <div class="pair">
+        <label>Price <input type="number" name="price" min="0" step="any" inputmode="decimal" required data-need="Enter what one pack costs."></label>
+        <label>Currency <select name="currency" required data-need="Choose your currency."><option value="">Choose</option></select></label>
+      </div>
+      <label>Cigarettes in a pack <input type="number" name="perPack" min="1" step="1" value="20" inputmode="numeric" required data-need="Enter how many cigarettes are in a pack."></label>
+      <p class="error" role="alert"></p>
+      <button class="bubble main next">Next</button>
+    </section>
+    <section hidden>
+      <h2 tabindex="-1" id="q-goal">What do you want to do?</h2>
+      <p class="help">Your tree follows this goal, and you can change it later.</p>
+      <fieldset aria-labelledby="q-goal">
+        <div class="goals">
+          <label class="bubble"><input type="radio" name="goal" value="quit" checked>Quit</label>
+          <label class="bubble"><input type="radio" name="goal" value="reduce">Cut down</label>
+        </div>
+      </fieldset>
+      <label data-goal="quit">Quit date, if you have one <input type="date" name="quitDate"></label>
+      <label data-goal="reduce" hidden>Down to how many a day? <input type="number" name="target" min="1" step="1" inputmode="numeric" required data-need="Enter a whole number, 1 or more."></label>
+      <p class="error" role="alert"></p>
+      <button class="bubble main next">Next</button>
+    </section>
+    <section hidden>
+      <h2 tabindex="-1">Create your account</h2>
+      <label>Name <input name="name" autocomplete="name" required data-need="Enter the name you want to see in the app."></label>
+      <label>Email <input type="email" name="email" autocomplete="username" required data-need="Enter your email, like name@example.com."></label>
+      <label>Password <input type="password" name="password" autocomplete="new-password" required data-need="Choose a password."></label>
+      <p class="error" role="alert"></p>
+      <button class="bubble main next">Create account</button>
+    </section>
+  </form>
+</dialog>
+
+<dialog id="done" aria-labelledby="done-title">
+  <div class="top"><button class="back" type="button">Back</button></div>
+  <h2 id="done-title" tabindex="-1">The prototype ends here</h2>
+  <p class="help">Nothing you typed was saved or sent. In the real app, clouds open onto your dashboard now.</p>
+</dialog>
+
+<script>
+const setup = document.getElementById('setup');
+const steps = [...setup.querySelectorAll('section')];
+const fields = setup.querySelector('form').elements;
+let step = 0;
+
+const names = new Intl.DisplayNames('en', { type: 'currency' });
+for (const code of Intl.supportedValuesOf('currency')) fields.currency.add(new Option(`${code}, ${names.of(code)}`, code));
+
+function showStep(n) {
+  step = n;
+  steps.forEach((s, i) => { s.hidden = i !== n; });
+  setup.querySelector('.step').textContent = `Step ${n + 1} of ${steps.length}`;
+  steps[n].querySelector('h2').focus();
+}
+
+// The form grows out of the bubble that was pressed.
+function openFrom(id, button) {
+  const dialog = document.getElementById(id);
+  dialog.showModal();
+  if (button) {
+    const from = button.getBoundingClientRect(), to = dialog.getBoundingClientRect();
+    dialog.style.setProperty('--from-x', `${from.x + from.width / 2 - to.x}px`);
+    dialog.style.setProperty('--from-y', `${from.y + from.height / 2 - to.y}px`);
+  }
+  if (id === 'setup') showStep(0);
+  else dialog.querySelector('h2').focus();
+}
+
+// Returns what is wrong with a field, or an empty string.
+function problem(field) {
+  if (!field.checkValidity()) return field.dataset.need;
+  if (field.name === 'target' && Number(field.value) >= Number(fields.perDay.value)) return `Your goal has to be below the ${fields.perDay.value} a day you smoke now.`;
+  return '';
+}
+
+function check(section) {
+  const inputs = [...section.querySelectorAll('input, select')].filter((f) => !f.closest('[hidden]'));
+  for (const f of inputs) f.removeAttribute('aria-invalid');
+  const wrong = inputs.find(problem);
+  section.querySelector('.error').textContent = wrong ? problem(wrong) : '';
+  if (wrong) { wrong.setAttribute('aria-invalid', 'true'); wrong.focus(); }
+  return !wrong;
+}
+
+function finish(dialog) {
+  dialog.querySelector('form').reset();
+  showGoal();
+  dialog.close();
+  openFrom('done');
+}
+
+function showGoal() {
+  for (const label of setup.querySelectorAll('[data-goal]')) label.hidden = label.dataset.goal !== fields.goal.value;
+}
+
+for (const button of document.querySelectorAll('[data-open]')) button.addEventListener('click', () => openFrom(button.dataset.open, button));
+for (const button of document.querySelectorAll('.back')) button.addEventListener('click', () => {
+  if (button.closest('#setup') && step > 0) showStep(step - 1);
+  else button.closest('dialog').close();
+});
+for (const button of document.querySelectorAll('[data-add]')) button.addEventListener('click', () => {
+  fields.perDay.value = Math.max(1, (Number(fields.perDay.value) || 0) + Number(button.dataset.add));
+});
+for (const radio of fields.goal) radio.addEventListener('change', showGoal);
+
+document.querySelector('#login form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (check(e.target.querySelector('section'))) finish(document.getElementById('login'));
+});
+setup.querySelector('form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (!check(steps[step])) return;
+  if (step < steps.length - 1) showStep(step + 1);
+  else finish(setup);
+});
+
+if (location.hash === '#setup') openFrom('setup');   // from the "How it works" page
+</script>
+</body>
+</html>
